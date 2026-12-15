@@ -1,0 +1,18 @@
+:root{font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#edf2f8;background:#0b1220}
+*{box-sizing:border-box}body{margin:0;max-width:760px;margin-inline:auto;padding-bottom:30px}
+.top{display:flex;align-items:center;gap:12px;padding:16px 18px;background:#111c2e;border-bottom:1px solid #26354c;position:sticky;top:0}
+.brandmark{width:42px;height:42px;border-radius:13px;background:#2b6de0;display:grid;place-items:center;font-weight:800;font-size:22px}
+.top small{display:block;color:#9eacc0;font-size:12px;margin-top:2px}.pill{margin-left:auto;font-size:10px;letter-spacing:.08em;color:#a9c9ff;border:1px solid #31568e;padding:6px 8px;border-radius:99px}
+main{padding:22px 16px}.intro{padding:8px 2px 18px}.eyebrow{font-size:11px;letter-spacing:.13em;color:#78aaff;font-weight:700}
+h1{font-size:29px;line-height:1.12;margin:10px 0}h2{font-size:17px;margin:0}.muted,.hint{color:#9eacc0}.muted{font-size:14px}
+.panel{background:#131f32;border:1px solid #263750;border-radius:18px;padding:18px;margin:12px 0 18px}
+label{display:block;font-size:13px;color:#c8d4e4;margin:13px 0 7px}
+input,select{width:100%;border:1px solid #354863;border-radius:11px;background:#0c1728;color:#f4f7fb;padding:14px;font-size:16px;min-height:48px}
+button{border:0;border-radius:12px;background:#3478ec;color:white;font-size:16px;font-weight:700;padding:15px;width:100%;margin-top:16px}
+button:disabled{opacity:.55}.hint{font-size:12px;line-height:1.5;margin:12px 0 0}
+.results{display:grid;gap:10px}.notice{padding:12px 14px;border-radius:12px;background:#3a2c13;color:#ffdc91;font-size:12px;line-height:1.45}
+.result{background:#131f32;border:1px solid #263750;border-radius:15px;padding:15px}.result h3{font-size:16px;margin:0 0 9px}.meta{font-size:13px;color:#b3c0d2;line-height:1.7}.tag{display:inline-block;color:#ffdc91;background:#3a2c13;padding:4px 7px;border-radius:7px;font-size:11px;margin-top:9px}
+.sectionhead{display:flex;justify-content:space-between;align-items:center}.subtle{width:auto;margin:0;padding:7px 10px;background:#243650;font-size:12px}
+.history{margin-top:20px}.history-item{padding:10px 0;border-bottom:1px solid #293950;font-size:13px}.history-item:last-child{border:0}
+footer{text-align:center;color:#718198;font-size:12px;padding:10px}
+@media(min-width:600px){main{padding:30px}.top{padding-inline:30px}}
