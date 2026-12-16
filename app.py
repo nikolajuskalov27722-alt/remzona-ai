@@ -1,7 +1,10 @@
-
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from typing import Literal
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+import json
 import re
 
 from fastapi import FastAPI, HTTPException
@@ -27,9 +30,11 @@ from vinroku import lookup_vehicle
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
+APP_VERSION = "0.4.3"
+
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
-    version="0.4.2",
+    version=APP_VERSION,
 )
 
 app.mount(
@@ -87,6 +92,65 @@ def get_rossko_client():
         return None
 
 
+def lookup_nhtsa(vin):
+    """
+    Дополнительная расшифровка VIN через официальный NHTSA vPIC.
+    """
+    vin = vin.strip().upper()
+
+    if not re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", vin):
+        return None, "invalid_vin_format"
+
+    url = (
+        "https://vpic.nhtsa.dot.gov/api/vehicles/"
+        f"DecodeVinValuesExtended/{quote(vin)}?format=json"
+    )
+
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "RemzonaAI/0.4.3",
+        },
+        method="GET",
+    )
+
+    try:
+        with urlopen(request, timeout=15) as response:
+            data = json.loads(
+                response.read().decode("utf-8")
+            )
+
+        results = data.get("Results") or []
+
+        if not results or not isinstance(results[0], dict):
+            return None, "no_data"
+
+        result = results[0]
+
+        useful_fields = (
+            "Make",
+            "Model",
+            "ModelYear",
+            "EngineModel",
+            "DisplacementL",
+        )
+
+        if not any(result.get(key) for key in useful_fields):
+            return None, "no_data"
+
+        return result, "ok"
+
+    except HTTPError:
+        return None, "http_error"
+
+    except (URLError, TimeoutError, OSError):
+        return None, "unavailable"
+
+    except (json.JSONDecodeError, ValueError, TypeError):
+        return None, "invalid_response"
+
+
 def parse_sort_number(value):
     if value is None or isinstance(value, bool):
         return None
@@ -133,10 +197,6 @@ def normalize_text(value):
 
 
 def detect_side(text):
-    """
-    Определяет сторону установки по явным обозначениям.
-    Не пытается угадывать сторону, если данных недостаточно.
-    """
     text = normalize_text(text)
 
     front = bool(re.search(
@@ -187,9 +247,6 @@ def detect_brake_type(text):
 
 
 def get_result_text(item):
-    """
-    Собирает описание детали и складских позиций.
-    """
     values = [
         item.get("name"),
         item.get("article"),
@@ -223,11 +280,6 @@ def get_result_text(item):
 
 
 def apply_part_intent(results, query):
-    """
-    Убирает только явно противоположные варианты.
-    Неизвестные и неоднозначные позиции сохраняет,
-    но отмечает как требующие проверки.
-    """
     requested_side = detect_side(query)
     requested_brake_type = detect_brake_type(query)
 
@@ -240,21 +292,12 @@ def apply_part_intent(results, query):
         found_side = detect_side(result_text)
         found_brake_type = detect_brake_type(result_text)
 
-        # Исключаем только однозначно противоположную сторону.
-        if (
-            requested_side == "rear"
-            and found_side == "front"
-        ):
+        if requested_side == "rear" and found_side == "front":
             continue
 
-        if (
-            requested_side == "front"
-            and found_side == "rear"
-        ):
+        if requested_side == "front" and found_side == "rear":
             continue
 
-        # Исключаем противоположный тип колодок,
-        # только если он определён однозначно.
         if (
             requested_brake_type == "disc"
             and found_brake_type == "drum"
@@ -301,7 +344,6 @@ def apply_part_intent(results, query):
         else:
             item["search_relevance"] = "requires_check"
 
-        # Это не подтверждение применимости к автомобилю.
         item["fitment_verified"] = False
 
         output.append(item)
@@ -310,9 +352,6 @@ def apply_part_intent(results, query):
 
 
 def apply_preferences(results, brands=None, sort_by="relevance"):
-    """
-    Фильтрация брендов и сортировка.
-    """
     output = list(results)
 
     selected_brands = {
@@ -390,10 +429,6 @@ def attach_vehicle_context(
     model=None,
     year=None,
 ):
-    """
-    Сохраняет известный контекст автомобиля в результатах.
-    Не объявляет совместимость подтверждённой.
-    """
     for item in results:
         item["vehicle_context"] = {
             "make": make,
@@ -484,11 +519,11 @@ def health():
 
     return {
         "status": "ok",
-        "version": "0.4.2",
+        "version": APP_VERSION,
         "mode": "configured" if configured else "demo",
         "rossko_configured": configured,
         "live_supplier_search": "not_verified",
-        "vin_decoder": "vinroku",
+        "vin_decoder": "vinroku+nhtsa",
     }
 
 
@@ -598,8 +633,6 @@ def bulk_search(req: BulkRequest):
             try:
                 item_results = client.search(item)
 
-                # Фильтруем каждую деталь отдельно,
-                # до объединения общей выдачи.
                 item_results = apply_part_intent(
                     item_results,
                     item,
@@ -723,8 +756,11 @@ def bulk_search(req: BulkRequest):
 
 @app.post("/api/vehicle/identify")
 def identify_vehicle(req: VehicleRequest):
+    vinroku_data = None
+    vinroku_error = None
+
     try:
-        data = lookup_vehicle(req.value)
+        vinroku_data = lookup_vehicle(req.value)
 
     except ValueError as error:
         raise HTTPException(
@@ -733,10 +769,9 @@ def identify_vehicle(req: VehicleRequest):
         )
 
     except RuntimeError as error:
-        raise HTTPException(
-            status_code=502,
-            detail=str(error),
-        )
+        vinroku_error = str(error)
+
+    data = vinroku_data or {}
 
     vehicle = (
         data.get("match")
@@ -759,18 +794,18 @@ def identify_vehicle(req: VehicleRequest):
     if not isinstance(catalog, dict):
         catalog = {}
 
-    manufacturer = (
-        vehicle.get("manufacturer")
-        or vehicle.get("make")
-        or catalog.get("manufacturer")
-        or catalog.get("make")
-    )
-
     make = (
         vehicle.get("make")
         or vehicle.get("manufacturer")
         or catalog.get("make")
         or catalog.get("manufacturer")
+    )
+
+    manufacturer = (
+        vehicle.get("manufacturer")
+        or vehicle.get("make")
+        or catalog.get("manufacturer")
+        or catalog.get("make")
     )
 
     model = (
@@ -801,6 +836,103 @@ def identify_vehicle(req: VehicleRequest):
         or catalog.get("country")
     )
 
+    # NHTSA используется как дополнительный источник только для VIN.
+    nhtsa_data = None
+    nhtsa_status = "not_applicable"
+
+    if req.kind == "vin":
+        nhtsa_data, nhtsa_status = lookup_nhtsa(
+            req.value
+        )
+
+    conflicts = []
+
+    if nhtsa_data:
+        nhtsa_make = nhtsa_data.get("Make")
+        nhtsa_model = nhtsa_data.get("Model")
+        nhtsa_year = nhtsa_data.get("ModelYear")
+
+        comparisons = [
+            ("make", make, nhtsa_make),
+            ("model", model, nhtsa_model),
+            ("year", year, nhtsa_year),
+        ]
+
+        for field, primary, secondary in comparisons:
+            if primary and secondary:
+                if str(primary).strip().casefold() != (
+                    str(secondary).strip().casefold()
+                ):
+                    conflicts.append({
+                        "field": field,
+                        "vinroku": str(primary),
+                        "nhtsa": str(secondary),
+                    })
+
+        # Не заменяем сведения Vinroku.
+        # NHTSA заполняет только отсутствующие значения.
+        if not make and nhtsa_make:
+            make = nhtsa_make
+
+        if not manufacturer and nhtsa_make:
+            manufacturer = nhtsa_make
+
+        if not model and nhtsa_model:
+            model = nhtsa_model
+
+        if not year and nhtsa_year:
+            year = nhtsa_year
+
+        if not country and nhtsa_data.get("PlantCountry"):
+            country = nhtsa_data.get("PlantCountry")
+
+        # Сведения о двигателе.
+        if not engine_list:
+            engine_model = nhtsa_data.get("EngineModel")
+            displacement = nhtsa_data.get("DisplacementL")
+            cylinders = nhtsa_data.get("EngineCylinders")
+            configuration = nhtsa_data.get(
+                "EngineConfiguration"
+            )
+
+            engine_parts = []
+
+            if engine_model:
+                engine_parts.append(str(engine_model))
+
+            details = []
+
+            if displacement:
+                details.append(f"{displacement} л")
+
+            if configuration:
+                details.append(str(configuration))
+            elif cylinders:
+                details.append(f"{cylinders} цилиндров")
+
+            if details:
+                engine_parts.append(
+                    " (" + ", ".join(details) + ")"
+                )
+
+            if engine_parts:
+                engine_list = ["".join(engine_parts)]
+
+    body_class = (
+        nhtsa_data.get("BodyClass")
+        if nhtsa_data else None
+    )
+
+    fuel_type = (
+        nhtsa_data.get("FuelTypePrimary")
+        if nhtsa_data else None
+    )
+
+    transmission = (
+        nhtsa_data.get("TransmissionStyle")
+        if nhtsa_data else None
+    )
+
     warnings = (
         vehicle.get("warnings")
         or data.get("warnings")
@@ -819,30 +951,45 @@ def identify_vehicle(req: VehicleRequest):
     format_valid = vehicle.get("formatValid")
 
     if not make and not manufacturer and not model:
-        return {
-            "status": "not_found",
-            "message": (
-                "Vinroku получил VIN, но не смог определить "
-                "производителя или модель автомобиля."
-            ),
-            "accuracy": data.get("accuracy"),
-            "decode_status": decode_status,
-            "format_valid": format_valid,
-            "warnings": warnings,
-        }
+        if nhtsa_data:
+            make = nhtsa_data.get("Make")
+            manufacturer = make
+            model = nhtsa_data.get("Model")
+            year = nhtsa_data.get("ModelYear")
+
+        if not make and not manufacturer and not model:
+            return {
+                "status": "not_found",
+                "message": (
+                    "Не удалось определить автомобиль. "
+                    "Проверьте VIN или заполните данные вручную."
+                ),
+                "decode_status": decode_status,
+                "format_valid": format_valid,
+                "vinroku_status": (
+                    "error" if vinroku_error else "ok"
+                ),
+                "vinroku_error": vinroku_error,
+                "nhtsa_status": nhtsa_status,
+                "warnings": warnings,
+            }
+
+    engine_text = (
+        ", ".join(str(x) for x in engine_list)
+        if engine_list else None
+    )
 
     partial = (
-        decode_status == "partial"
-        or not model
+        not model
         or not year
+        or not engine_text
     )
 
     message = (
         f"Автомобиль: {make or manufacturer or '—'}. "
         f"Модель: {model or 'не определена'}. "
         f"Год: {year or 'не определён'}. "
-        f"Двигатель: "
-        f"{', '.join(engine_list) if engine_list else 'не определён'}."
+        f"Двигатель: {engine_text or 'не определён'}."
     )
 
     if partial:
@@ -850,11 +997,25 @@ def identify_vehicle(req: VehicleRequest):
             " Получена частичная расшифровка. "
             "Некоторые характеристики требуют уточнения."
         )
+    else:
+        message += " Основные характеристики определены."
+
+    if conflicts:
+        message += (
+            " Внимание: источники обнаружили расхождения "
+            "в характеристиках автомобиля."
+        )
+
+    if nhtsa_status in ("unavailable", "http_error"):
+        message += (
+            " Дополнительный источник NHTSA временно недоступен."
+        )
 
     return {
         "status": "identified",
         "message": message,
         "make": make or manufacturer,
+        "manufacturer": manufacturer,
         "model": model,
         "year": year,
         "model_code": (
@@ -865,9 +1026,18 @@ def identify_vehicle(req: VehicleRequest):
         "drives": catalog.get("drives") or [],
         "gearboxes": catalog.get("gearboxes") or [],
         "country": country,
+        "body_class": body_class,
+        "fuel_type": fuel_type,
+        "transmission": transmission,
         "accuracy": data.get("accuracy"),
         "decode_status": decode_status,
         "format_valid": format_valid,
+        "vinroku_status": (
+            "error" if vinroku_error else "ok"
+        ),
+        "vinroku_error": vinroku_error,
+        "nhtsa_status": nhtsa_status,
+        "source_conflicts": conflicts,
         "warnings": warnings,
         "input_type": req.kind,
         "input": req.value.strip().upper(),
