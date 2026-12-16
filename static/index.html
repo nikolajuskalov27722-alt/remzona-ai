@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="ru">
 <head>
@@ -16,7 +15,7 @@
     <strong>Ремзона</strong>
     <small>ИИ-подборщик запчастей</small>
   </div>
-  <span class="pill">ПИЛОТ 0.4</span>
+  <span class="pill">ПИЛОТ 0.6</span>
 </header>
 
 <main>
@@ -40,18 +39,9 @@
     </select>
 
     <label for="vehicleValue">VIN или номер FRAME</label>
-    <input
-      id="vehicleValue"
-      placeholder="Введите VIN / FRAME"
-      autocomplete="off"
-    >
+    <input id="vehicleValue" placeholder="Введите VIN / FRAME" autocomplete="off">
 
-    <button
-      class="secondary"
-      id="identifyBtn"
-      type="button"
-      onclick="identifyVehicle()"
-    >
+    <button class="secondary" id="identifyBtn" type="button" onclick="identifyVehicle()">
       Проверить автомобиль
     </button>
 
@@ -75,19 +65,13 @@
           <option>Lada</option>
         </select>
       </div>
-
       <div>
         <label for="model">Модель</label>
         <input id="model" placeholder="Например, Camry">
       </div>
-
       <div>
         <label for="year">Год</label>
-        <input
-          id="year"
-          inputmode="numeric"
-          placeholder="2018"
-        >
+        <input id="year" inputmode="numeric" placeholder="2018">
       </div>
     </div>
   </section>
@@ -98,12 +82,7 @@
     </div>
 
     <label for="brands">Бренды запчастей</label>
-    <input
-      id="brands"
-      type="text"
-      placeholder="Например: Toyota, Denso, Masuma"
-      autocomplete="off"
-    >
+    <input id="brands" type="text" placeholder="Например: Toyota, Denso, Masuma" autocomplete="off">
 
     <p class="hint">
       Можно указать несколько брендов через запятую.
@@ -132,21 +111,10 @@
     </div>
 
     <div class="tabs">
-      <button
-        class="tab active"
-        id="singleTab"
-        type="button"
-        onclick="setMode('single')"
-      >
+      <button class="tab active" id="singleTab" type="button" onclick="setMode('single')">
         Одна деталь
       </button>
-
-      <button
-        class="tab"
-        id="bulkTab"
-        type="button"
-        onclick="setMode('bulk')"
-      >
+      <button class="tab" id="bulkTab" type="button" onclick="setMode('bulk')">
         Список до 50
       </button>
     </div>
@@ -159,20 +127,9 @@
       </select>
 
       <label for="query">Введите артикул или название детали</label>
-      <input
-        id="query"
-        type="text"
-        placeholder="Например, масляный фильтр"
-        autocomplete="off"
-      >
+      <input id="query" type="text" placeholder="Например, масляный фильтр" autocomplete="off">
 
-      <button
-        id="searchBtn"
-        type="button"
-        onclick="runSearch()"
-      >
-        Найти запчасть
-      </button>
+      <button id="searchBtn" type="button" onclick="runSearch()">Найти запчасть</button>
     </div>
 
     <div id="bulkMode" hidden>
@@ -182,27 +139,14 @@
         <option value="oem">OEM-артикулы</option>
       </select>
 
-      <label for="bulkItems">
-        Вставьте список — каждая деталь с новой строки
-      </label>
-
-      <textarea
-        id="bulkItems"
-        rows="7"
-        placeholder="Масляный фильтр&#10;Воздушный фильтр&#10;Передние тормозные колодки"
-      ></textarea>
+      <label for="bulkItems">Вставьте список — каждая деталь с новой строки</label>
+      <textarea id="bulkItems" rows="7" placeholder="Масляный фильтр&#10;Воздушный фильтр&#10;Передние тормозные колодки"></textarea>
 
       <div class="counter">
         <span id="bulkCount">0</span> / 50 позиций
       </div>
 
-      <button
-        id="bulkBtn"
-        type="button"
-        onclick="runBulkSearch()"
-      >
-        Подобрать список
-      </button>
+      <button id="bulkBtn" type="button" onclick="runBulkSearch()">Подобрать список</button>
     </div>
 
     <p class="hint">
@@ -211,36 +155,20 @@
     </p>
   </section>
 
-  <section
-    id="results"
-    class="results"
-    aria-live="polite"
-  ></section>
+  <section id="results" class="results" aria-live="polite"></section>
 
   <section class="panel history">
     <div class="sectionhead">
       <h2>История поиска</h2>
-      <button
-        class="subtle"
-        type="button"
-        onclick="loadHistory()"
-      >
-        Обновить
-      </button>
+      <button class="subtle" type="button" onclick="loadHistory()">Обновить</button>
     </div>
-
-    <div id="historyList" class="muted">
-      Пока нет запросов.
-    </div>
+    <div id="historyList" class="muted">Пока нет запросов.</div>
   </section>
 
 </main>
 
-<footer>
-  Ремзона · Мобильный прототип 0.4
-</footer>
+<footer>Ремзона · Мобильный прототип 0.6</footer>
 
 <script src="/static/app.js"></script>
-
 </body>
 </html>
