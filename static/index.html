@@ -1,51 +1,73 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101827">
-  <title>Ремзона — подбор запчастей</title>
-  <link rel="stylesheet" href="/static/style.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>Ремзона — подбор запчастей</title>
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header class="top">
-    <div class="brandmark">Р</div>
-    <div><strong>Ремзона</strong><small>ИИ-подборщик запчастей</small></div>
-    <span class="pill">ПИЛОТ 0.1</span>
-  </header>
-  <main>
-    <section class="intro">
-      <p class="eyebrow">ПОИСК АВТОЗАПЧАСТЕЙ</p>
-      <h1>Найдём нужную деталь</h1>
-      <p class="muted">По VIN, FRAME, OEM-артикулу или названию.</p>
-    </section>
-    <section class="panel">
-      <label for="make">Марка автомобиля</label>
-      <select id="make">
-        <option value="">Не выбрана</option>
-        <option>Toyota</option><option>Honda</option><option>Nissan</option>
-        <option>Mitsubishi</option><option>Lexus</option><option>Kia</option>
-        <option>Hyundai</option><option>Mazda</option><option>Lada</option>
-      </select>
-      <label for="kind">Тип поиска</label>
-      <select id="kind">
-        <option value="vin">VIN</option>
-        <option value="frame">FRAME (номер кузова)</option>
-        <option value="oem">OEM-артикул</option>
-        <option value="name">Название детали</option>
-      </select>
-      <label for="query">Что ищем?</label>
-      <input id="query" placeholder="Например, 1JZ... или масляный фильтр" autocomplete="off">
-      <button id="searchBtn" onclick="runSearch()">Найти запчасти</button>
-      <p class="hint">Сейчас работает демонстрационный поиск. Реальные цены и остатки будут доступны после подключения ROSSKO API.</p>
-    </section>
-    <section id="results" class="results" aria-live="polite"></section>
-    <section class="panel history">
-      <div class="sectionhead"><h2>История поиска</h2><button class="subtle" onclick="loadHistory()">Обновить</button></div>
-      <div id="historyList" class="muted">Пока нет запросов.</div>
-    </section>
-  </main>
-  <footer>Ремзона · Тестовый мобильный прототип</footer>
-  <script src="/static/app.js"></script>
+<header class="top">
+  <div class="brandmark">Р</div>
+  <div class="brand"><strong>Ремзона</strong><small>ИИ-подборщик запчастей</small></div>
+  <span class="pill">ПИЛОТ 0.2</span>
+</header>
+<main>
+  <section class="intro">
+    <p class="eyebrow">ПОДБОР АВТОЗАПЧАСТЕЙ</p>
+    <h1>Найдём нужные детали</h1>
+    <p class="muted">Одиночный поиск или список до 50 позиций.</p>
+  </section>
+
+  <section class="panel">
+    <div class="sectionhead"><h2>1. Автомобиль</h2><span class="step">необязательно для теста</span></div>
+    <label for="vehicleKind">Определить по</label>
+    <select id="vehicleKind"><option value="vin">VIN</option><option value="frame">FRAME — номер кузова</option></select>
+    <label for="vehicleValue">VIN или номер FRAME</label>
+    <input id="vehicleValue" placeholder="Введите VIN / FRAME" autocomplete="off">
+    <button class="secondary" id="identifyBtn" type="button" onclick="identifyVehicle()">Проверить автомобиль</button>
+    <div id="vehicleMessage" class="smallnote">Автоматическое декодирование подключим после выбора и настройки источника данных.</div>
+    <div class="vehicle-grid">
+      <div><label for="make">Марка</label><select id="make">
+        <option value="">Не выбрана</option><option>Toyota</option><option>Honda</option><option>Nissan</option><option>Mitsubishi</option><option>Lexus</option><option>Kia</option><option>Hyundai</option><option>Mazda</option><option>Lada</option>
+      </select></div>
+      <div><label for="model">Модель</label><input id="model" placeholder="Например, Camry"></div>
+      <div><label for="year">Год</label><input id="year" inputmode="numeric" placeholder="Например, 2018"></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="sectionhead"><h2>2. Подбор деталей</h2></div>
+    <div class="tabs">
+      <button class="tab active" id="singleTab" onclick="setMode('single')">Одна деталь</button>
+      <button class="tab" id="bulkTab" onclick="setMode('bulk')">Список до 50</button>
+    </div>
+    <div id="singleMode">
+      <label for="kind">Искать по</label>
+      <select id="kind"><option value="oem">OEM-артикул</option><option value="name">Название детали</option><option value="vin">VIN</option><option value="frame">FRAME</option></select>
+      <label for="query">Артикул или название</label>
+      <input id="query" placeholder="Например, 90915-YZZJ1 или масляный фильтр" autocomplete="off">
+      <button id="searchBtn" onclick="runSearch()">Найти запчасть</button>
+    </div>
+    <div id="bulkMode" hidden>
+      <label for="bulkKind">Тип списка</label>
+      <select id="bulkKind"><option value="name">Названия деталей</option><option value="oem">OEM-артикулы</option></select>
+      <label for="bulkItems">Вставьте список — каждая деталь с новой строки</label>
+      <textarea id="bulkItems" rows="7" placeholder="Масляный фильтр&#10;Воздушный фильтр&#10;Передние тормозные колодки"></textarea>
+      <div class="counter"><span id="bulkCount">0</span> / 50 позиций</div>
+      <button id="bulkBtn" onclick="runBulkSearch()">Подобрать список</button>
+    </div>
+    <p class="hint">Сейчас работает демонстрационный режим. Реальные цены и остатки ROSSKO появятся после подключения и проверки API.</p>
+  </section>
+
+  <section id="results" class="results" aria-live="polite"></section>
+  <section class="panel history">
+    <div class="sectionhead"><h2>История поиска</h2><button class="subtle" onclick="loadHistory()">Обновить</button></div>
+    <div id="historyList" class="muted">Пока нет запросов.</div>
+  </section>
+</main>
+<footer>Ремзона · Мобильный прототип 0.2</footer>
+<script src="/static/app.js"></script>
 </body>
 </html>
