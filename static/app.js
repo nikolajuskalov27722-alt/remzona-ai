@@ -1,13 +1,14 @@
 
-
 let currentMode = "single";
 
 const $ = (id) => document.getElementById(id);
+
 
 async function requestJson(url, options = {}) {
   const response = await fetch(url, options);
 
   let data;
+
   try {
     data = await response.json();
   } catch {
@@ -15,12 +16,18 @@ async function requestJson(url, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(data.detail || "Ошибка сервера.");
+    throw new Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : "Ошибка сервера."
+    );
   }
 
   return data;
 }
 
+
+// Данные выбранного автомобиля
 function vehicleData() {
   return {
     make: $("make").value || null,
@@ -30,6 +37,8 @@ function vehicleData() {
   };
 }
 
+
+// Переключение режимов поиска
 function setMode(mode) {
   if (!["single", "bulk"].includes(mode)) return;
 
@@ -38,12 +47,21 @@ function setMode(mode) {
   $("singleMode").hidden = mode !== "single";
   $("bulkMode").hidden = mode !== "bulk";
 
-  $("singleTab").classList.toggle("active", mode === "single");
-  $("bulkTab").classList.toggle("active", mode === "bulk");
+  $("singleTab").classList.toggle(
+    "active",
+    mode === "single"
+  );
+
+  $("bulkTab").classList.toggle(
+    "active",
+    mode === "bulk"
+  );
 
   $("results").replaceChildren();
 }
 
+
+// Автоматическое определение автомобиля по VIN или FRAME
 async function identifyVehicle() {
   const value = $("vehicleValue").value.trim();
   const kind = $("vehicleKind").value;
@@ -51,31 +69,84 @@ async function identifyVehicle() {
   const btn = $("identifyBtn");
 
   if (value.length < 5) {
-    out.textContent = "Введите VIN или номер FRAME (не менее 5 символов).";
+    out.textContent =
+      "Введите VIN или номер FRAME (не менее 5 символов).";
     return;
   }
 
   btn.disabled = true;
-  out.textContent = "Проверяем…";
+  out.textContent = "Определяем автомобиль…";
 
   try {
-    const data = await requestJson("/api/vehicle/identify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind, value })
-    });
+    const data = await requestJson(
+      "/api/vehicle/identify",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          kind,
+          value
+        })
+      }
+    );
 
-    out.textContent = data.message || "Проверка завершена.";
+    if (data.status !== "identified") {
+      out.textContent =
+        data.message || "Автомобиль не определён.";
+      return;
+    }
+
+    // Заполняем марку
+    if (data.make) {
+      const makeSelect = $("make");
+      const normalizedMake = data.make.trim().toLowerCase();
+
+      let option = Array.from(makeSelect.options).find(
+        item =>
+          item.value.trim().toLowerCase() === normalizedMake ||
+          item.textContent.trim().toLowerCase() === normalizedMake
+      );
+
+      // Добавляем марку, если её нет в списке
+      if (!option) {
+        option = document.createElement("option");
+        option.value = data.make;
+        option.textContent = data.make;
+        makeSelect.appendChild(option);
+      }
+
+      makeSelect.value = option.value;
+    }
+
+    // Заполняем модель
+    if (data.model) {
+      $("model").value = data.model;
+    }
+
+    // Заполняем год
+    if (data.year) {
+      $("year").value = String(data.year);
+    }
+
+    out.textContent =
+      (data.message || "Автомобиль определён.") +
+      " Данные автомобиля заполнены.";
+
   } catch (error) {
-    out.textContent = error.message || "Не удалось проверить автомобиль.";
+    out.textContent =
+      error.message || "Не удалось определить автомобиль.";
+
   } finally {
     btn.disabled = false;
   }
 }
 
+
+// Одиночный поиск запчасти
 async function runSearch() {
   const btn = $("searchBtn");
-  const out = $("results");
 
   const query = $("query").value.trim();
   const query_type = $("kind").value;
@@ -89,26 +160,37 @@ async function runSearch() {
   btn.textContent = "Ищем…";
 
   try {
-    const data = await requestJson("/api/search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        query_type,
-        query,
-        ...vehicleData()
-      })
-    });
+    const data = await requestJson(
+      "/api/search",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          query_type,
+          query,
+          ...vehicleData()
+        })
+      }
+    );
 
     renderResults(data);
     await loadHistory();
+
   } catch (error) {
-    showNotice(error.message || "Не удалось выполнить поиск.");
+    showNotice(
+      error.message || "Не удалось выполнить поиск."
+    );
+
   } finally {
     btn.disabled = false;
     btn.textContent = "Найти запчасть";
   }
 }
 
+
+// Пакетный поиск
 async function runBulkSearch() {
   const btn = $("bulkBtn");
 
@@ -131,26 +213,37 @@ async function runBulkSearch() {
   btn.textContent = "Обрабатываем…";
 
   try {
-    const data = await requestJson("/api/bulk-search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        query_type: $("bulkKind").value,
-        items,
-        ...vehicleData()
-      })
-    });
+    const data = await requestJson(
+      "/api/bulk-search",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          query_type: $("bulkKind").value,
+          items,
+          ...vehicleData()
+        })
+      }
+    );
 
     renderResults(data);
     await loadHistory();
+
   } catch (error) {
-    showNotice(error.message || "Не удалось обработать список.");
+    showNotice(
+      error.message || "Не удалось обработать список."
+    );
+
   } finally {
     btn.disabled = false;
     btn.textContent = "Подобрать список";
   }
 }
 
+
+// Уведомление
 function showNotice(message) {
   const out = $("results");
   out.replaceChildren();
@@ -162,6 +255,8 @@ function showNotice(message) {
   out.appendChild(notice);
 }
 
+
+// Отображение результатов
 function renderResults(data) {
   const out = $("results");
   out.replaceChildren();
@@ -169,14 +264,19 @@ function renderResults(data) {
   const note = document.createElement("div");
   note.className = "notice";
   note.textContent = data.notice || "Результаты поиска.";
+
   out.appendChild(note);
 
-  const results = Array.isArray(data.results) ? data.results : [];
+  const results = Array.isArray(data.results)
+    ? data.results
+    : [];
 
   if (!results.length) {
     const empty = document.createElement("div");
     empty.className = "notice";
-    empty.textContent = "По этому запросу результатов нет.";
+    empty.textContent =
+      "По этому запросу результатов нет.";
+
     out.appendChild(empty);
     return;
   }
@@ -186,10 +286,12 @@ function renderResults(data) {
     card.className = "result";
 
     const title = document.createElement("h3");
-    title.textContent = `${index + 1}. ${item.name || "Без названия"}`;
+    title.textContent =
+      `${index + 1}. ${item.name || "Без названия"}`;
 
     const meta = document.createElement("div");
     meta.className = "meta";
+
     meta.textContent =
       `Запрос: ${item.searched_for || "—"} · ` +
       `Артикул: ${item.article || "—"} · ` +
@@ -199,6 +301,7 @@ function renderResults(data) {
 
     const tag = document.createElement("span");
     tag.className = "tag";
+
     tag.textContent =
       `${item.status || "Требуется проверка"} · ` +
       `${item.fitment || "Совместимость не подтверждена"}`;
@@ -208,12 +311,17 @@ function renderResults(data) {
   });
 }
 
+
+// История поиска
 async function loadHistory() {
   const el = $("historyList");
 
   try {
     const data = await requestJson("/api/history");
-    const items = Array.isArray(data.items) ? data.items : [];
+
+    const items = Array.isArray(data.items)
+      ? data.items
+      : [];
 
     if (!items.length) {
       el.textContent = "Пока нет запросов.";
@@ -236,11 +344,14 @@ async function loadHistory() {
 
       el.appendChild(row);
     });
+
   } catch {
     el.textContent = "История временно недоступна.";
   }
 }
 
+
+// Счётчик пакетного поиска
 function updateBulkCount() {
   const items = $("bulkItems").value
     .split(/\n|,|;/)
@@ -248,18 +359,33 @@ function updateBulkCount() {
     .filter(Boolean);
 
   const count = items.length;
+
   $("bulkCount").textContent = count;
-  $("bulkCount").style.color = count > 50 ? "#ff8c8c" : "";
+
+  $("bulkCount").style.color =
+    count > 50 ? "#ff8c8c" : "";
+
   $("bulkBtn").disabled = count > 50;
 }
 
+
+// Инициализация приложения
 function initApp() {
-  $("bulkItems").addEventListener("input", updateBulkCount);
+  $("bulkItems").addEventListener(
+    "input",
+    updateBulkCount
+  );
+
   loadHistory();
 }
 
+
+// Запуск после загрузки страницы
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initApp);
+  document.addEventListener(
+    "DOMContentLoaded",
+    initApp
+  );
 } else {
   initApp();
 }
