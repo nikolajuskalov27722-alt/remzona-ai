@@ -1,25 +1,30 @@
-def demo_search(query_type: str, query: str, make: str | None = None):
-    """Clearly-labelled local examples; never represent these as supplier inventory."""
-    q = query.strip()
-    samples = [
-        {
-            "name": "Масляный фильтр (пример)",
-            "article": "DEMO-OF-001",
-            "brand": "DEMO BRAND",
-            "price": None,
-            "availability": "Не проверено",
-            "analogs": ["DEMO-OF-002"],
-            "fitment": "Совместимость не подтверждена"
-        },
-        {
-            "name": "Воздушный фильтр (пример)",
-            "article": "DEMO-AF-001",
-            "brand": "DEMO BRAND",
-            "price": None,
-            "availability": "Не проверено",
-            "analogs": [],
-            "fitment": "Совместимость не подтверждена"
-        }
-    ]
-    # Keep the demo result useful for UI testing without inventing live fitment/prices.
-    return [{**item, "searched_for": q, "query_type": query_type, "make": make} for item in samples]
+def _demo_item(query, query_type, make=None, model=None, year=None):
+    return {
+        "name": f"Демонстрационный результат для «{query}»",
+        "article": "DEMO-" + str(abs(hash(query)) % 100000).zfill(5),
+        "brand": "DEMO BRAND",
+        "price": None,
+        "availability": "Не проверено",
+        "analogs": [],
+        "fitment": "Совместимость не подтверждена",
+        "status": "Требуется проверка",
+        "searched_for": query,
+        "query_type": query_type,
+        "make": make,
+        "model": model,
+        "year": year
+    }
+
+def demo_search(query_type, query, make=None, model=None, year=None):
+    return [_demo_item(query.strip(), query_type, make, model, year)]
+
+def demo_bulk_search(items, query_type, make=None, model=None, year=None):
+    output = []
+    for query in items:
+        q = query.strip()
+        if not q:
+            continue
+        item = _demo_item(q, query_type, make, model, year)
+        item["status"] = "Демо — нужна проверка"
+        output.append(item)
+    return output
