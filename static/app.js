@@ -1,4 +1,5 @@
 
+
 let currentMode = "single";
 
 const $ = (id) => document.getElementById(id);
@@ -262,4 +263,3 @@ if (document.readyState === "loading") {
 } else {
   initApp();
 }
-
