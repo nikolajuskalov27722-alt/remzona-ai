@@ -1,4 +1,3 @@
-
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from typing import Literal
@@ -2002,7 +2001,6 @@ def solocatalog_figures_test(
         }
 
 
-
 @app.post("/api/solocatalog-figure-detail-test")
 def solocatalog_figure_detail_test(
     x_diagnostic_token: str | None = Header(
@@ -2015,7 +2013,7 @@ def solocatalog_figure_detail_test(
 
     Тестовая схема:
     VIN: 5TDYK3DC8DS290235
-    Figure: 24705 — FRONT DISC BRAKE CALIPER & DUST COVER
+    Figure: 11502 — OIL FILTER
     """
 
     expected_token = os.getenv(
@@ -2050,7 +2048,7 @@ def solocatalog_figure_detail_test(
     vin = "5TDYK3DC8DS290235"
     region = "US"
     group_code = "622430"
-    figure_number = "24705"
+    figure_number = "11502"
 
     base_url = (
         "https://solocatalog.com/api/v1/catalogue/epc/"
