@@ -1,9 +1,7 @@
-
 import os
 import logging
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
-from typing import Any
 
 from zeep import Client
 from zeep.helpers import serialize_object
@@ -247,6 +245,51 @@ def clean_text(value):
 
 
 # ---------------------------------------------------------
+# CLASSIFICATION
+# ---------------------------------------------------------
+
+def normalize_query_type(query_type):
+    value = str(query_type or "").strip().lower()
+
+    if value in {"oem", "article", "артикул"}:
+        return "oem"
+
+    if value in {"name", "название", "part_name"}:
+        return "name"
+
+    return "unknown"
+
+
+def unknown_classification():
+    return {
+        "classification": "unknown",
+        "classification_label": "Не определено",
+        "classification_reason": (
+            "Нет подтверждённых данных о том, "
+            "что производитель является автопроизводителем."
+        ),
+        "classification_source": None,
+        "is_original": None,
+        "manufacturer_type": "unknown",
+    }
+
+
+def analog_classification():
+    return {
+        "classification": "analog",
+        "classification_label": "Аналог — кросс ROSSKO",
+        "classification_reason": (
+            "Позиция получена в списке кросс-номеров ROSSKO. "
+            "Это не является подтверждением совместимости "
+            "с конкретным автомобилем."
+        ),
+        "classification_source": "ROSSKO cross reference",
+        "is_original": False,
+        "manufacturer_type": "aftermarket_or_unknown",
+    }
+
+
+# ---------------------------------------------------------
 # ROSSKO CLIENT
 # ---------------------------------------------------------
 
@@ -360,9 +403,12 @@ class RosskoClient:
     # SEARCH
     # -----------------------------------------------------
 
-    def search(self, query):
+    def search(self, query, query_type=None):
 
         query = str(query).strip()
+        normalized_query_type = normalize_query_type(
+            query_type
+        )
 
         if len(query) < 2:
             raise ValueError(
@@ -428,6 +474,7 @@ class RosskoClient:
                 part = self._normalize_part(
                     raw_part,
                     query,
+                    normalized_query_type,
                 )
 
                 if part.get("article"):
@@ -635,7 +682,11 @@ class RosskoClient:
     # ANALOGS
     # -----------------------------------------------------
 
-    def _normalize_analog(self, raw_part):
+    def _normalize_analog(
+        self,
+        raw_part,
+        oem_reference=None,
+    ):
 
         part = to_dict(raw_part)
 
@@ -647,7 +698,7 @@ class RosskoClient:
             stocks
         )
 
-        return {
+        result = {
 
             "article": clean_text(
                 get_value(
@@ -689,13 +740,32 @@ class RosskoClient:
 
             "fitment_verified": False,
 
+            "oem_reference": oem_reference,
+
+            "oem_article": None,
+
+            "supplier": "ROSSKO",
+
+            "supplier_source": "ROSSKO",
+
         }
+
+        result.update(
+            analog_classification()
+        )
+
+        return result
 
     # -----------------------------------------------------
     # MAIN PART
     # -----------------------------------------------------
 
-    def _normalize_part(self, raw_part, query):
+    def _normalize_part(
+        self,
+        raw_part,
+        query,
+        query_type=None,
+    ):
 
         part = to_dict(raw_part)
 
@@ -713,18 +783,32 @@ class RosskoClient:
             "Part",
         )
 
+        normalized_query_type = normalize_query_type(
+            query_type
+        )
+
+        # Исходный запрос сохраняется отдельно.
+        # Сам по себе OEM-запрос не доказывает,
+        # что найденный производитель является OEM.
+        oem_reference = (
+            query
+            if normalized_query_type == "oem"
+            else None
+        )
+
         analogs = []
 
         for raw_cross in crosses:
 
             analog = self._normalize_analog(
-                raw_cross
+                raw_cross,
+                oem_reference=oem_reference,
             )
 
             if analog.get("article"):
                 analogs.append(analog)
 
-        return {
+        result = {
 
             "name": clean_text(
                 get_value(
@@ -781,17 +865,39 @@ class RosskoClient:
 
             "searched_for": query,
 
-            "query_type": "rossko",
+            "query_type": normalized_query_type,
+
+            "oem_reference": oem_reference,
+
+            "oem_article": None,
+
+            "supplier": "ROSSKO",
+
+            "supplier_source": "ROSSKO",
 
         }
+
+        # Основная позиция не становится оригиналом
+        # только потому, что ROSSKO вернул её первой.
+        result.update(
+            unknown_classification()
+        )
+
+        return result
 
 
 # ---------------------------------------------------------
 # PUBLIC SEARCH FUNCTION
 # ---------------------------------------------------------
 
-def search_rossko(query):
+def search_rossko(query, query_type=None):
 
     client = RosskoClient.from_env()
 
-    return client.search(query)
+    return client.search(
+        query,
+        query_type=query_type,
+    )
+
+
+
