@@ -1,14 +1,22 @@
 
 import os
+import logging
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
+from typing import Any
 
 from zeep import Client
 from zeep.helpers import serialize_object
 from zeep.transports import Transport
+from requests import Session
 
 
 BASE_URL = "https://api.rossko.ru/service/v2.1"
+
+CONNECT_TIMEOUT = 15
+OPERATION_TIMEOUT = 30
+
+logger = logging.getLogger(__name__)
 
 
 class RosskoNotConfigured(RuntimeError):
@@ -19,22 +27,38 @@ class RosskoAPIError(RuntimeError):
     pass
 
 
+# ---------------------------------------------------------
+# SOAP CLIENT
+# ---------------------------------------------------------
+
 @lru_cache(maxsize=2)
 def get_soap_client(service_name):
-    wsdl = f"{BASE_URL}/{service_name}?wsdl"
+    session = Session()
+
     transport = Transport(
-        timeout=20,
-        operation_timeout=30,
+        session=session,
+        timeout=CONNECT_TIMEOUT,
+        operation_timeout=OPERATION_TIMEOUT,
     )
+
+    wsdl = f"{BASE_URL}/{service_name}?wsdl"
+
     return Client(
         wsdl=wsdl,
         transport=transport,
     )
 
 
+# ---------------------------------------------------------
+# CONVERSION HELPERS
+# ---------------------------------------------------------
+
 def to_dict(value):
     if value is None:
         return {}
+
+    if isinstance(value, dict):
+        return value
 
     try:
         result = serialize_object(
@@ -51,7 +75,10 @@ def get_value(data, *names, default=None):
     if not isinstance(data, dict):
         return default
 
-    wanted = {str(name).lower() for name in names}
+    wanted = {
+        str(name).lower()
+        for name in names
+    }
 
     for key, value in data.items():
         if str(key).lower() in wanted:
@@ -60,50 +87,100 @@ def get_value(data, *names, default=None):
     return default
 
 
+def as_list(value):
+    if value is None:
+        return []
+
+    if isinstance(value, list):
+        return value
+
+    if isinstance(value, tuple):
+        return list(value)
+
+    return [value]
+
+
 def get_items(data, container_name, item_name):
-    container = get_value(data, container_name)
+    data = to_dict(data)
+
+    container = get_value(
+        data,
+        container_name,
+    )
 
     if container is None:
         return []
 
-    if isinstance(container, list):
-        return container
+    container = to_dict(container)
 
-    if isinstance(container, dict):
-        items = get_value(container, item_name)
+    if container:
+        items = get_value(
+            container,
+            item_name,
+        )
 
-        if items is None:
-            return []
+        if items is not None:
+            return as_list(items)
 
-        return items if isinstance(items, list) else [items]
-
-    return []
+    return as_list(
+        get_value(
+            data,
+            container_name,
+        )
+    )
 
 
 def find_result(data, result_name):
     data = to_dict(data)
 
-    result = get_value(data, result_name)
+    result = get_value(
+        data,
+        result_name,
+    )
 
     if result is not None:
         return to_dict(result)
 
     for value in data.values():
-        if isinstance(value, dict):
-            result = find_result(value, result_name)
 
-            if result:
-                return result
+        if isinstance(value, (dict, list, tuple)):
+            if isinstance(value, (list, tuple)):
+                for item in value:
+                    result = find_result(
+                        item,
+                        result_name,
+                    )
+
+                    if result:
+                        return result
+
+            else:
+                result = find_result(
+                    value,
+                    result_name,
+                )
+
+                if result:
+                    return result
 
     return {}
 
+
+# ---------------------------------------------------------
+# NUMBER PARSING
+# ---------------------------------------------------------
 
 def parse_number(value):
     if value is None or isinstance(value, bool):
         return None
 
     try:
-        normalized = str(value).strip().replace(",", ".")
+        normalized = (
+            str(value)
+            .strip()
+            .replace(",", ".")
+            .replace(" ", "")
+        )
 
         if not normalized:
             return None
@@ -115,7 +192,11 @@ def parse_number(value):
 
         return number
 
-    except (InvalidOperation, ValueError, TypeError):
+    except (
+        InvalidOperation,
+        ValueError,
+        TypeError,
+    ):
         return None
 
 
@@ -124,6 +205,15 @@ def parse_count(value):
 
     if number is None or number < 0:
         return 0
+
+    return int(number)
+
+
+def parse_days(value):
+    number = parse_number(value)
+
+    if number is None or number < 0:
+        return None
 
     return int(number)
 
@@ -147,13 +237,28 @@ def success_value(value):
     return False
 
 
+def clean_text(value):
+    if value is None:
+        return None
+
+    value = str(value).strip()
+
+    return value or None
+
+
+# ---------------------------------------------------------
+# ROSSKO CLIENT
+# ---------------------------------------------------------
+
 class RosskoClient:
+
     def __init__(self, key1, key2):
         self.key1 = key1
         self.key2 = key2
 
     @classmethod
     def from_env(cls):
+
         key1 = os.getenv("ROSSKO_KEY1")
         key2 = os.getenv("ROSSKO_KEY2")
 
@@ -162,11 +267,21 @@ class RosskoClient:
                 "Не заданы ROSSKO_KEY1 и ROSSKO_KEY2 в Render."
             )
 
-        return cls(key1, key2)
+        return cls(
+            key1.strip(),
+            key2.strip(),
+        )
+
+    # -----------------------------------------------------
+    # DELIVERY SETTINGS
+    # -----------------------------------------------------
 
     def get_pickup_delivery_id(self):
+
         try:
-            client = get_soap_client("GetCheckoutDetails")
+            client = get_soap_client(
+                "GetCheckoutDetails"
+            )
 
             response = client.service.GetCheckoutDetails(
                 KEY1=self.key1,
@@ -184,7 +299,6 @@ class RosskoClient:
             success = get_value(
                 result,
                 "success",
-                "Success",
                 default=False,
             )
 
@@ -192,9 +306,9 @@ class RosskoClient:
                 message = get_value(
                     result,
                     "message",
-                    "Message",
                     default="Не удалось получить настройки ROSSKO.",
                 )
+
                 raise RosskoAPIError(str(message))
 
             deliveries = get_items(
@@ -203,8 +317,9 @@ class RosskoClient:
                 "delivery",
             )
 
-            for delivery in deliveries:
-                delivery = to_dict(delivery)
+            for raw_delivery in deliveries:
+
+                delivery = to_dict(raw_delivery)
 
                 name = str(
                     get_value(
@@ -215,6 +330,7 @@ class RosskoClient:
                 ).lower()
 
                 if "самовывоз" in name:
+
                     delivery_id = get_value(
                         delivery,
                         "id",
@@ -231,11 +347,21 @@ class RosskoClient:
             raise
 
         except Exception as error:
+
+            logger.exception(
+                "ROSSKO GetCheckoutDetails error"
+            )
+
             raise RosskoAPIError(
                 f"Ошибка получения настроек ROSSKO: {error}"
             ) from error
 
+    # -----------------------------------------------------
+    # SEARCH
+    # -----------------------------------------------------
+
     def search(self, query):
+
         query = str(query).strip()
 
         if len(query) < 2:
@@ -244,9 +370,14 @@ class RosskoClient:
             )
 
         try:
-            delivery_id = self.get_pickup_delivery_id()
 
-            client = get_soap_client("GetSearch")
+            delivery_id = (
+                self.get_pickup_delivery_id()
+            )
+
+            client = get_soap_client(
+                "GetSearch"
+            )
 
             response = client.service.GetSearch(
                 KEY1=self.key1,
@@ -266,18 +397,23 @@ class RosskoClient:
             success = get_value(
                 result,
                 "success",
-                "Success",
                 default=False,
             )
 
+            message = get_value(
+                result,
+                "message",
+                default="",
+            )
+
             if not success_value(success):
-                message = get_value(
-                    result,
-                    "message",
-                    "Message",
-                    default="ROSSKO не выполнил поиск.",
+
+                raise RosskoAPIError(
+                    str(
+                        message
+                        or "ROSSKO не выполнил поиск."
+                    )
                 )
-                raise RosskoAPIError(str(message))
 
             parts = get_items(
                 result,
@@ -285,21 +421,41 @@ class RosskoClient:
                 "Part",
             )
 
-            return [
-                self._normalize_part(part, query)
-                for part in parts
-            ]
+            normalized = []
 
-        except (RosskoAPIError, ValueError):
+            for raw_part in parts:
+
+                part = self._normalize_part(
+                    raw_part,
+                    query,
+                )
+
+                if part.get("article"):
+                    normalized.append(part)
+
+            return normalized
+
+        except (
+            RosskoAPIError,
+            ValueError,
+        ):
             raise
 
         except Exception as error:
+
+            logger.exception(
+                "ROSSKO search error"
+            )
+
             raise RosskoAPIError(
                 f"Ошибка поиска ROSSKO: {error}"
             ) from error
 
-    def _normalize_part(self, raw_part, query):
-        part = to_dict(raw_part)
+    # -----------------------------------------------------
+    # STOCK NORMALIZATION
+    # -----------------------------------------------------
+
+    def _normalize_stocks(self, part):
 
         stocks = get_items(
             part,
@@ -307,10 +463,21 @@ class RosskoClient:
             "stock",
         )
 
-        normalized_stocks = []
+        normalized = []
 
         for raw_stock in stocks:
+
             stock = to_dict(raw_stock)
+
+            if not stock:
+                continue
+
+            price_value = parse_number(
+                get_value(
+                    stock,
+                    "price",
+                )
+            )
 
             count = parse_count(
                 get_value(
@@ -320,53 +487,225 @@ class RosskoClient:
                 )
             )
 
-            price_value = parse_number(
-                get_value(stock, "price")
+            delivery_days = parse_days(
+                get_value(
+                    stock,
+                    "delivery",
+                )
             )
 
-            normalized_stocks.append({
-                "stock_id": get_value(stock, "id"),
+            normalized.append({
+
+                "stock_id": clean_text(
+                    get_value(
+                        stock,
+                        "id",
+                    )
+                ),
+
                 "price": (
                     float(price_value)
                     if price_value is not None
                     else None
                 ),
+
                 "count": count,
-                "delivery_days": get_value(
-                    stock,
-                    "delivery",
+
+                "delivery_days": delivery_days,
+
+                "multiplicity": parse_count(
+                    get_value(
+                        stock,
+                        "multiplicity",
+                        default=1,
+                    )
                 ),
-                "description": get_value(
-                    stock,
-                    "description",
+
+                "type": parse_count(
+                    get_value(
+                        stock,
+                        "type",
+                        default=0,
+                    )
                 ),
-                "extra": get_value(
-                    stock,
-                    "extra",
+
+                "extra": parse_count(
+                    get_value(
+                        stock,
+                        "extra",
+                        default=0,
+                    )
                 ),
+
+                "description": clean_text(
+                    get_value(
+                        stock,
+                        "description",
+                    )
+                ),
+
+                "delivery_start": clean_text(
+                    get_value(
+                        stock,
+                        "deliveryStart",
+                    )
+                ),
+
+                "delivery_end": clean_text(
+                    get_value(
+                        stock,
+                        "deliveryEnd",
+                    )
+                ),
+
             })
 
-        available = [
-            stock
-            for stock in normalized_stocks
-            if stock["count"] > 0
-        ]
+        return normalized
+
+    # -----------------------------------------------------
+    # AVAILABILITY AND PRICE
+    # -----------------------------------------------------
+
+    def _stock_summary(self, stocks):
 
         prices = [
             stock["price"]
-            for stock in available
+            for stock in stocks
             if stock["price"] is not None
+        ]
+
+        available = [
+            stock
+            for stock in stocks
+            if stock["count"] > 0
         ]
 
         total_count = sum(
             stock["count"]
-            for stock in normalized_stocks
+            for stock in stocks
         )
 
+        delivery_values = [
+            stock["delivery_days"]
+            for stock in available
+            if stock["delivery_days"] is not None
+        ]
+
         if total_count > 0:
-            availability = f"В наличии: {total_count}"
+
+            availability = (
+                f"В наличии: {total_count}"
+            )
+
+        elif stocks:
+
+            availability = (
+                "Нет подтверждённого остатка"
+            )
+
         else:
-            availability = "Нет подтверждённого остатка"
+
+            availability = (
+                "Данные об остатках не предоставлены"
+            )
+
+        return {
+
+            "price": (
+                min(prices)
+                if prices
+                else None
+            ),
+
+            "availability": availability,
+
+            "stock_count": total_count,
+
+            "has_stock": total_count > 0,
+
+            "delivery_days": (
+                min(delivery_values)
+                if delivery_values
+                else None
+            ),
+
+        }
+
+    # -----------------------------------------------------
+    # ANALOGS
+    # -----------------------------------------------------
+
+    def _normalize_analog(self, raw_part):
+
+        part = to_dict(raw_part)
+
+        stocks = self._normalize_stocks(
+            part
+        )
+
+        summary = self._stock_summary(
+            stocks
+        )
+
+        return {
+
+            "article": clean_text(
+                get_value(
+                    part,
+                    "partnumber",
+                )
+            ),
+
+            "brand": clean_text(
+                get_value(
+                    part,
+                    "brand",
+                )
+            ),
+
+            "name": clean_text(
+                get_value(
+                    part,
+                    "name",
+                    default="Без названия",
+                )
+            ),
+
+            "price": summary["price"],
+
+            "availability": summary["availability"],
+
+            "stock_count": summary["stock_count"],
+
+            "has_stock": summary["has_stock"],
+
+            "delivery_days": summary["delivery_days"],
+
+            "stocks": stocks,
+
+            "fitment": (
+                "Совместимость требует проверки"
+            ),
+
+            "fitment_verified": False,
+
+        }
+
+    # -----------------------------------------------------
+    # MAIN PART
+    # -----------------------------------------------------
+
+    def _normalize_part(self, raw_part, query):
+
+        part = to_dict(raw_part)
+
+        stocks = self._normalize_stocks(
+            part
+        )
+
+        summary = self._stock_summary(
+            stocks
+        )
 
         crosses = get_items(
             part,
@@ -377,50 +716,82 @@ class RosskoClient:
         analogs = []
 
         for raw_cross in crosses:
-            cross = to_dict(raw_cross)
 
-            analogs.append({
-                "article": get_value(
-                    cross,
-                    "partnumber",
-                ),
-                "brand": get_value(
-                    cross,
-                    "brand",
-                ),
-                "name": get_value(
-                    cross,
-                    "name",
-                ),
-                "fitment_verified": False,
-            })
+            analog = self._normalize_analog(
+                raw_cross
+            )
 
-        brand = get_value(
-            part,
-            "brand",
-        )
+            if analog.get("article"):
+                analogs.append(analog)
 
         return {
-            "name": get_value(
-                part,
-                "name",
-                default="Без названия",
+
+            "name": clean_text(
+                get_value(
+                    part,
+                    "name",
+                    default="Без названия",
+                )
             ),
-            "article": get_value(
-                part,
-                "partnumber",
+
+            "article": clean_text(
+                get_value(
+                    part,
+                    "partnumber",
+                )
             ),
-            "brand": brand,
-            "price": min(prices) if prices else None,
-            "availability": availability,
-            "stock_count": total_count,
-            "has_stock": total_count > 0,
+
+            "brand": clean_text(
+                get_value(
+                    part,
+                    "brand",
+                )
+            ),
+
+            "guid": clean_text(
+                get_value(
+                    part,
+                    "guid",
+                )
+            ),
+
+            "price": summary["price"],
+
+            "availability": summary["availability"],
+
+            "stock_count": summary["stock_count"],
+
+            "has_stock": summary["has_stock"],
+
+            "delivery_days": summary["delivery_days"],
+
+            "stocks": stocks,
+
             "analogs": analogs,
+
             "analogs_count": len(analogs),
-            "fitment": "Совместимость требует проверки",
+
+            "fitment": (
+                "Совместимость требует проверки"
+            ),
+
             "fitment_verified": False,
+
             "status": "Получено от ROSSKO",
+
             "searched_for": query,
+
             "query_type": "rossko",
-            "stocks": normalized_stocks,
+
         }
+
+
+# ---------------------------------------------------------
+# PUBLIC SEARCH FUNCTION
+# ---------------------------------------------------------
+
+def search_rossko(query):
+
+    client = RosskoClient.from_env()
+
+    return client.search(query)
