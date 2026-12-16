@@ -1,3 +1,4 @@
+
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from typing import Literal
@@ -17,6 +18,7 @@ from database import (
     save_search,
     save_bulk_search,
     recent_searches,
+    save_search_result,
 )
 from search import demo_search, demo_bulk_search
 from rossko import (
@@ -30,7 +32,7 @@ from vinroku import lookup_vehicle
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-APP_VERSION = "0.4.3"
+APP_VERSION = "0.5.0"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
@@ -110,7 +112,7 @@ def lookup_nhtsa(vin):
         url,
         headers={
             "Accept": "application/json",
-            "User-Agent": "RemzonaAI/0.4.3",
+            "User-Agent": f"RemzonaAI/{APP_VERSION}",
         },
         method="GET",
     )
@@ -500,6 +502,47 @@ def search_single_item(
         )
 
 
+def persist_search_results(
+    results,
+    query,
+    query_type,
+    search_id,
+    vehicle_ref=None,
+    make=None,
+    model=None,
+    year=None,
+    supplier="ROSSKO",
+):
+    """
+    Сохраняет результаты поиска и аналоги.
+    Добавляет каждому результату его result_id.
+    """
+    saved_results = []
+
+    for original in results:
+        if not isinstance(original, dict):
+            continue
+
+        item = dict(original)
+
+        result_id = save_search_result(
+            query=query,
+            query_type=query_type,
+            result=item,
+            search_id=search_id,
+            vehicle_ref=vehicle_ref,
+            make=make,
+            model=model,
+            year=year,
+            supplier=supplier,
+        )
+
+        item["result_id"] = result_id
+        saved_results.append(item)
+
+    return saved_results
+
+
 @app.get("/", response_class=HTMLResponse)
 def home():
     index_file = STATIC_DIR / "index.html"
@@ -524,6 +567,7 @@ def health():
         "rossko_configured": configured,
         "live_supplier_search": "not_verified",
         "vin_decoder": "vinroku+nhtsa",
+        "result_storage": "enabled",
     }
 
 
@@ -561,11 +605,23 @@ def search(req: SearchRequest):
         req.sort_by,
     )
 
-    save_search(
+    search_id = save_search(
         req.query_type,
         query,
         req.make,
         len(results),
+    )
+
+    results = persist_search_results(
+        results=results,
+        query=query,
+        query_type=req.query_type,
+        search_id=search_id,
+        vehicle_ref=req.vehicle_ref,
+        make=req.make,
+        model=req.model,
+        year=req.year,
+        supplier=mode.upper(),
     )
 
     if mode == "rossko":
@@ -585,6 +641,7 @@ def search(req: SearchRequest):
         "mode": mode,
         "notice": notice,
         "total": len(results),
+        "search_id": search_id,
         "sort_by": req.sort_by,
         "selected_brands": req.brands,
         "results": results,
@@ -722,12 +779,37 @@ def bulk_search(req: BulkRequest):
         req.sort_by,
     )
 
-    save_bulk_search(
+    search_id = save_bulk_search(
         req.query_type,
         items,
         req.make,
         len(results),
     )
+
+    # Сохраняем каждый результат отдельно.
+    persisted_results = []
+
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+
+        result_query = result.get("searched_for") or ""
+
+        saved = persist_search_results(
+            results=[result],
+            query=result_query,
+            query_type=req.query_type,
+            search_id=search_id,
+            vehicle_ref=req.vehicle_ref,
+            make=req.make,
+            model=req.model,
+            year=req.year,
+            supplier=mode.upper(),
+        )
+
+        persisted_results.extend(saved)
+
+    results = persisted_results
 
     notice = (
         "Пакетный поиск выполнен через ROSSKO. "
@@ -747,6 +829,7 @@ def bulk_search(req: BulkRequest):
         "total_queries": len(items),
         "successful": successful_queries,
         "failed": len(errors),
+        "search_id": search_id,
         "sort_by": req.sort_by,
         "selected_brands": req.brands,
         "errors": errors,
