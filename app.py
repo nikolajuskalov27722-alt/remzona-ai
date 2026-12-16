@@ -19,20 +19,26 @@ from database import (
     save_bulk_search,
     recent_searches,
     save_search_result,
+    get_search_result,
+    save_selected_part,
+    save_feedback,
 )
+
 from search import demo_search, demo_bulk_search
+
 from rossko import (
     RosskoClient,
     RosskoNotConfigured,
     RosskoAPIError,
 )
+
 from vinroku import lookup_vehicle
 
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.6.0"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
@@ -85,6 +91,22 @@ class BulkRequest(BaseModel):
 class VehicleRequest(BaseModel):
     kind: Literal["vin", "frame"]
     value: str = Field(min_length=5, max_length=120)
+
+
+class SelectionRequest(BaseModel):
+    article: str = Field(min_length=1, max_length=120)
+    brand: str | None = Field(default=None, max_length=120)
+
+
+class FeedbackRequest(BaseModel):
+    feedback: Literal[
+        "fits",
+        "does_not_fit",
+        "not_checked",
+    ]
+    article: str | None = Field(default=None, max_length=120)
+    brand: str | None = Field(default=None, max_length=120)
+    note: str | None = Field(default=None, max_length=500)
 
 
 def get_rossko_client():
@@ -568,6 +590,8 @@ def health():
         "live_supplier_search": "not_verified",
         "vin_decoder": "vinroku+nhtsa",
         "result_storage": "enabled",
+        "part_selection": "enabled",
+        "compatibility_feedback": "enabled",
     }
 
 
@@ -786,7 +810,6 @@ def bulk_search(req: BulkRequest):
         len(results),
     )
 
-    # Сохраняем каждый результат отдельно.
     persisted_results = []
 
     for result in results:
@@ -834,6 +857,172 @@ def bulk_search(req: BulkRequest):
         "selected_brands": req.brands,
         "errors": errors,
         "results": results,
+    }
+
+
+def find_saved_part(result, article, brand=None):
+    """
+    Ищет оригинал или аналог среди сохранённых результатов.
+    """
+    if not isinstance(result, dict):
+        return None
+
+    candidates = [result]
+
+    analogs = result.get("analogs") or []
+
+    if isinstance(analogs, list):
+        candidates.extend(
+            item
+            for item in analogs
+            if isinstance(item, dict)
+        )
+
+    target_article = str(
+        article or ""
+    ).strip().casefold()
+
+    target_brand = str(
+        brand or ""
+    ).strip().casefold()
+
+    if not target_article:
+        return None
+
+    for candidate in candidates:
+        candidate_article = str(
+            candidate.get("article") or ""
+        ).strip().casefold()
+
+        candidate_brand = str(
+            candidate.get("brand") or ""
+        ).strip().casefold()
+
+        if candidate_article != target_article:
+            continue
+
+        if target_brand and candidate_brand != target_brand:
+            continue
+
+        return candidate
+
+    return None
+
+
+@app.get("/api/results/{result_id}")
+def get_result(result_id: int):
+    saved = get_search_result(result_id)
+
+    if saved is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Результат поиска не найден.",
+        )
+
+    return {
+        "status": "ok",
+        "result_id": result_id,
+        "data": saved,
+    }
+
+
+@app.post("/api/results/{result_id}/select")
+def select_part(
+    result_id: int,
+    req: SelectionRequest,
+):
+    saved = get_search_result(result_id)
+
+    if saved is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Результат поиска не найден.",
+        )
+
+    part = find_saved_part(
+        saved.get("result"),
+        req.article,
+        req.brand,
+    )
+
+    if part is None:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "Такая деталь не найдена "
+                "среди результата и аналогов."
+            ),
+        )
+
+    selected_id = save_selected_part(
+        result_id,
+        part,
+    )
+
+    return {
+        "status": "ok",
+        "message": "Выбранная деталь сохранена.",
+        "selection_id": selected_id,
+        "result_id": result_id,
+        "part": part,
+    }
+
+
+@app.post("/api/results/{result_id}/feedback")
+def submit_feedback(
+    result_id: int,
+    req: FeedbackRequest,
+):
+    saved = get_search_result(result_id)
+
+    if saved is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Результат поиска не найден.",
+        )
+
+    article = req.article
+    brand = req.brand
+
+    if article:
+        part = find_saved_part(
+            saved.get("result"),
+            article,
+            brand,
+        )
+
+        if part is None:
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    "Деталь не найдена "
+                    "среди сохранённых результатов."
+                ),
+            )
+
+        article = part.get("article")
+        brand = part.get("brand")
+
+    feedback_id = save_feedback(
+        search_result_id=result_id,
+        feedback=req.feedback,
+        article=article,
+        brand=brand,
+        note=req.note,
+    )
+
+    messages = {
+        "fits": "Совместимость подтверждена пользователем.",
+        "does_not_fit": "Пользователь сообщил, что деталь не подошла.",
+        "not_checked": "Деталь пока не проверена.",
+    }
+
+    return {
+        "status": "ok",
+        "feedback_id": feedback_id,
+        "result_id": result_id,
+        "feedback": req.feedback,
+        "message": messages[req.feedback],
     }
 
 
@@ -919,7 +1108,6 @@ def identify_vehicle(req: VehicleRequest):
         or catalog.get("country")
     )
 
-    # NHTSA используется как дополнительный источник только для VIN.
     nhtsa_data = None
     nhtsa_status = "not_applicable"
 
@@ -952,8 +1140,6 @@ def identify_vehicle(req: VehicleRequest):
                         "nhtsa": str(secondary),
                     })
 
-        # Не заменяем сведения Vinroku.
-        # NHTSA заполняет только отсутствующие значения.
         if not make and nhtsa_make:
             make = nhtsa_make
 
@@ -969,7 +1155,6 @@ def identify_vehicle(req: VehicleRequest):
         if not country and nhtsa_data.get("PlantCountry"):
             country = nhtsa_data.get("PlantCountry")
 
-        # Сведения о двигателе.
         if not engine_list:
             engine_model = nhtsa_data.get("EngineModel")
             displacement = nhtsa_data.get("DisplacementL")
