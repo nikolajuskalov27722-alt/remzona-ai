@@ -16,7 +16,7 @@
     <strong>Ремзона</strong>
     <small>ИИ-подборщик запчастей</small>
   </div>
-  <span class="pill">ПИЛОТ 0.2</span>
+  <span class="pill">ПИЛОТ 0.4</span>
 </header>
 
 <main>
@@ -40,19 +40,23 @@
     </select>
 
     <label for="vehicleValue">VIN или номер FRAME</label>
-    <input id="vehicleValue"
-           placeholder="Введите VIN / FRAME"
-           autocomplete="off">
+    <input
+      id="vehicleValue"
+      placeholder="Введите VIN / FRAME"
+      autocomplete="off"
+    >
 
-    <button class="secondary"
-            id="identifyBtn"
-            type="button"
-            onclick="identifyVehicle()">
+    <button
+      class="secondary"
+      id="identifyBtn"
+      type="button"
+      onclick="identifyVehicle()"
+    >
       Проверить автомобиль
     </button>
 
     <div id="vehicleMessage" class="smallnote">
-      Автоматическое декодирование подключим после выбора и настройки источника данных.
+      Введите VIN или FRAME для определения автомобиля.
     </div>
 
     <div class="vehicle-grid">
@@ -79,34 +83,75 @@
 
       <div>
         <label for="year">Год</label>
-        <input id="year"
-               inputmode="numeric"
-               placeholder="Например, 2018">
+        <input
+          id="year"
+          inputmode="numeric"
+          placeholder="2018"
+        >
       </div>
     </div>
   </section>
 
   <section class="panel">
     <div class="sectionhead">
-      <h2>2. Подбор деталей</h2>
+      <h2>2. Параметры подбора</h2>
+    </div>
+
+    <label for="brands">Бренды запчастей</label>
+    <input
+      id="brands"
+      type="text"
+      placeholder="Например: Toyota, Denso, Masuma"
+      autocomplete="off"
+    >
+
+    <p class="hint">
+      Можно указать несколько брендов через запятую.
+      Оставьте поле пустым, чтобы искать все бренды.
+    </p>
+
+    <label for="sortBy">Сортировать результаты</label>
+    <select id="sortBy">
+      <option value="relevance">По порядку ROSSKO</option>
+      <option value="price_asc">Сначала дешевле</option>
+      <option value="price_desc">Сначала дороже</option>
+      <option value="availability">По наличию — больше сначала</option>
+      <option value="delivery">По сроку поставки</option>
+    </select>
+
+    <p class="hint">
+      Сортировка по срокам доступна, если ROSSKO возвращает
+      распознаваемое числовое значение. Проверка совместимости
+      аналогов пока выполняется отдельно.
+    </p>
+  </section>
+
+  <section class="panel">
+    <div class="sectionhead">
+      <h2>3. Подбор деталей</h2>
     </div>
 
     <div class="tabs">
-      <button class="tab active"
-              id="singleTab"
-              onclick="setMode('single')">
+      <button
+        class="tab active"
+        id="singleTab"
+        type="button"
+        onclick="setMode('single')"
+      >
         Одна деталь
       </button>
 
-      <button class="tab"
-              id="bulkTab"
-              onclick="setMode('bulk')">
+      <button
+        class="tab"
+        id="bulkTab"
+        type="button"
+        onclick="setMode('bulk')"
+      >
         Список до 50
       </button>
     </div>
 
     <div id="singleMode">
-
       <label for="kind">Тип поиска</label>
       <select id="kind">
         <option value="oem">OEM — артикул</option>
@@ -114,21 +159,23 @@
       </select>
 
       <label for="query">Введите артикул или название детали</label>
-      <input id="query"
-             type="text"
-             placeholder="Например, масляный фильтр"
-             autocomplete="off">
+      <input
+        id="query"
+        type="text"
+        placeholder="Например, масляный фильтр"
+        autocomplete="off"
+      >
 
-      <button id="searchBtn"
-              type="button"
-              onclick="runSearch()">
+      <button
+        id="searchBtn"
+        type="button"
+        onclick="runSearch()"
+      >
         Найти запчасть
       </button>
-
     </div>
 
     <div id="bulkMode" hidden>
-
       <label for="bulkKind">Тип списка</label>
       <select id="bulkKind">
         <option value="name">Названия деталей</option>
@@ -139,39 +186,45 @@
         Вставьте список — каждая деталь с новой строки
       </label>
 
-      <textarea id="bulkItems"
-                rows="7"
-                placeholder="Масляный фильтр&#10;Воздушный фильтр&#10;Передние тормозные колодки"></textarea>
+      <textarea
+        id="bulkItems"
+        rows="7"
+        placeholder="Масляный фильтр&#10;Воздушный фильтр&#10;Передние тормозные колодки"
+      ></textarea>
 
       <div class="counter">
         <span id="bulkCount">0</span> / 50 позиций
       </div>
 
-      <button id="bulkBtn"
-              type="button"
-              onclick="runBulkSearch()">
+      <button
+        id="bulkBtn"
+        type="button"
+        onclick="runBulkSearch()"
+      >
         Подобрать список
       </button>
-
     </div>
 
     <p class="hint">
-      Сейчас работает демонстрационный режим.
-      Реальные цены и остатки поставщиков появятся после подключения и проверки API.
+      Поиск выполняется через ROSSKO. Цены и остатки
+      отображаются по полученным данным поставщика.
     </p>
   </section>
 
-  <section id="results"
-           class="results"
-           aria-live="polite">
-  </section>
+  <section
+    id="results"
+    class="results"
+    aria-live="polite"
+  ></section>
 
   <section class="panel history">
     <div class="sectionhead">
       <h2>История поиска</h2>
-      <button class="subtle"
-              type="button"
-              onclick="loadHistory()">
+      <button
+        class="subtle"
+        type="button"
+        onclick="loadHistory()"
+      >
         Обновить
       </button>
     </div>
@@ -184,7 +237,7 @@
 </main>
 
 <footer>
-  Ремзона · Мобильный прототип 0.2
+  Ремзона · Мобильный прототип 0.4
 </footer>
 
 <script src="/static/app.js"></script>
