@@ -37,7 +37,7 @@ from vinroku import decode_vehicle
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-APP_VERSION = "0.8.1"
+APP_VERSION = "0.8.2"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
@@ -590,7 +590,10 @@ def search_single_item(
         return results, "demo"
 
     try:
-        results = client.search(query)
+        results = client.search(
+            query,
+            query_type=query_type,
+        )
 
         results = apply_part_intent(
             results,
@@ -875,7 +878,10 @@ def bulk_search(req: BulkRequest):
     else:
         for item in items:
             try:
-                item_results = client.search(item)
+                item_results = client.search(
+                    item,
+                    query_type=req.query_type,
+                )
 
                 item_results = apply_part_intent(
                     item_results,
