@@ -1,10 +1,11 @@
+
 <!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#101827">
-<title>Ремзона — подбор запчастей</title>
+<title>Ремзона — ИИ-подбор запчастей</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -15,7 +16,7 @@
     <strong>Ремзона</strong>
     <small>ИИ-подборщик запчастей</small>
   </div>
-  <span class="pill">ПИЛОТ 0.6</span>
+  <span class="pill">ПИЛОТ 0.8</span>
 </header>
 
 <main>
@@ -63,6 +64,7 @@
           <option>Hyundai</option>
           <option>Mazda</option>
           <option>Lada</option>
+          <option>Volkswagen</option>
         </select>
       </div>
       <div>
@@ -73,6 +75,18 @@
         <label for="year">Год</label>
         <input id="year" inputmode="numeric" placeholder="2018">
       </div>
+    </div>
+
+    <div id="vehicleProfile" class="vehicle-profile" hidden>
+      <div class="sectionhead">
+        <h3>Расширенный профиль автомобиля</h3>
+      </div>
+      <div id="vehicleProfileContent"></div>
+    </div>
+
+    <div id="vehicleConflicts" class="vehicle-conflicts" hidden>
+      <h3>Расхождения источников</h3>
+      <div id="vehicleConflictsContent"></div>
     </div>
   </section>
 
@@ -100,8 +114,8 @@
 
     <p class="hint">
       Сортировка по срокам доступна, если ROSSKO возвращает
-      распознаваемое числовое значение. Проверка совместимости
-      аналогов пока выполняется отдельно.
+      распознаваемое числовое значение. Совместимость аналогов
+      требует отдельной проверки.
     </p>
   </section>
 
@@ -151,7 +165,7 @@
 
     <p class="hint">
       Поиск выполняется через ROSSKO. Цены и остатки
-      отображаются по полученным данным поставщика.
+      отображаются по фактическим ответам поставщика.
     </p>
   </section>
 
@@ -167,7 +181,7 @@
 
 </main>
 
-<footer>Ремзона · Мобильный прототип 0.6</footer>
+<footer>Ремзона · ИИ-подборщик запчастей · 0.8.0</footer>
 
 <script src="/static/app.js"></script>
 </body>
