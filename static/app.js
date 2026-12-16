@@ -1,4 +1,3 @@
-
 let currentMode = "single";
 
 const $ = (id) => document.getElementById(id);
@@ -6,14 +5,21 @@ const $ = (id) => document.getElementById(id);
 async function requestJson(url, options = {}) {
   const response = await fetch(url, options);
   let data;
+
   try {
     data = await response.json();
   } catch {
     throw new Error("Сервер вернул некорректный ответ.");
   }
+
   if (!response.ok) {
-    throw new Error(typeof data.detail === "string" ? data.detail : "Ошибка сервера.");
+    throw new Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : "Ошибка сервера."
+    );
   }
+
   return data;
 }
 
@@ -28,22 +34,38 @@ function vehicleData() {
 
 function getSearchPreferences() {
   const brandsInput = $("brands");
+
   const brands = brandsInput
-    ? brandsInput.value.split(/[,;\n]+/).map(item => item.trim()).filter(Boolean)
+    ? brandsInput.value
+        .split(/[,;\n]+/)
+        .map(item => item.trim())
+        .filter(Boolean)
         .filter((item, index, array) =>
-          array.findIndex(value => value.toLowerCase() === item.toLowerCase()) === index)
+          array.findIndex(
+            value => value.toLowerCase() === item.toLowerCase()
+          ) === index
+        )
     : [];
+
   const sortSelect = $("sortBy");
-  return { brands, sort_by: sortSelect ? sortSelect.value : "relevance" };
+
+  return {
+    brands,
+    sort_by: sortSelect ? sortSelect.value : "relevance"
+  };
 }
 
 function setMode(mode) {
   if (!["single", "bulk"].includes(mode)) return;
+
   currentMode = mode;
+
   $("singleMode").hidden = mode !== "single";
   $("bulkMode").hidden = mode !== "bulk";
+
   $("singleTab").classList.toggle("active", mode === "single");
   $("bulkTab").classList.toggle("active", mode === "bulk");
+
   $("results").replaceChildren();
 }
 
@@ -106,35 +128,60 @@ const FIELD_LABELS = {
 
 function humanizeField(key) {
   return FIELD_LABELS[key] ||
-    String(key).replace(/_/g, " ").replace(/\b\w/g, char => char.toUpperCase());
+    String(key)
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, char => char.toUpperCase());
 }
 
 function displayValue(value) {
-  if (value === null || value === undefined || value === "") return "Не указано";
-  if (typeof value === "boolean") return value ? "Да" : "Нет";
-  if (Array.isArray(value)) return value.map(displayValue).join(", ");
+  if (value === null || value === undefined || value === "") {
+    return "Не указано";
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "Да" : "Нет";
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(displayValue).join(", ");
+  }
+
   if (typeof value === "object") {
-    if ("value" in value) return displayValue(value.value);
+    if ("value" in value) {
+      return displayValue(value.value);
+    }
+
     return JSON.stringify(value);
   }
+
   return String(value);
 }
 
 function appendText(parent, tag, className, value) {
   const element = document.createElement(tag);
-  if (className) element.className = className;
+
+  if (className) {
+    element.className = className;
+  }
+
   element.textContent = value;
   parent.appendChild(element);
+
   return element;
 }
 
 function getFieldSource(field) {
   if (!field || typeof field !== "object") return "";
-  const sources = field.sources || field.source || field.source_metadata;
+
+  const sources =
+    field.sources ||
+    field.source ||
+    field.source_metadata;
 
   if (Array.isArray(sources)) {
     return sources.map(item => {
       if (typeof item === "string") return item;
+
       return item.name || item.source || item.provider || "";
     }).filter(Boolean).join(", ");
   }
@@ -150,7 +197,9 @@ function getFieldSource(field) {
 
 function getFieldConfidence(field) {
   if (!field || typeof field !== "object") return "";
+
   const confidence = field.confidence || field.status || "";
+
   const labels = {
     high: "Высокая достоверность",
     medium: "Средняя достоверность",
@@ -160,23 +209,30 @@ function getFieldConfidence(field) {
     source_conflict: "Конфликт источников",
     unknown: "Не подтверждено"
   };
+
   return labels[confidence] || confidence;
 }
 
 function getProfileFields(profile) {
   if (!profile || typeof profile !== "object") return {};
-  if (profile.fields && typeof profile.fields === "object") return profile.fields;
+
+  if (profile.fields && typeof profile.fields === "object") {
+    return profile.fields;
+  }
+
   return profile;
 }
 
 function renderVehicleProfile(profile) {
   const container = $("vehicleProfile");
   const content = $("vehicleProfileContent");
+
   if (!container || !content) return;
 
   content.replaceChildren();
 
   const fields = getProfileFields(profile);
+
   if (!fields || typeof fields !== "object") {
     container.hidden = true;
     return;
@@ -201,10 +257,21 @@ function renderVehicleProfile(profile) {
     const row = document.createElement("div");
     row.className = "vehicle-profile-item";
 
-    const label = appendText(row, "span", "vehicle-field-label", humanizeField(key));
+    appendText(
+      row,
+      "span",
+      "vehicle-field-label",
+      humanizeField(key)
+    );
 
     let value;
-    if (field && typeof field === "object" && !Array.isArray(field) && "value" in field) {
+
+    if (
+      field &&
+      typeof field === "object" &&
+      !Array.isArray(field) &&
+      "value" in field
+    ) {
       value = displayValue(field.value);
     } else {
       value = displayValue(field);
@@ -213,10 +280,26 @@ function renderVehicleProfile(profile) {
     appendText(row, "strong", "vehicle-field-value", value);
 
     const source = getFieldSource(field);
-    if (source) appendText(row, "small", "vehicle-field-source", "Источник: " + source);
+
+    if (source) {
+      appendText(
+        row,
+        "small",
+        "vehicle-field-source",
+        "Источник: " + source
+      );
+    }
 
     const confidence = getFieldConfidence(field);
-    if (confidence) appendText(row, "small", "vehicle-field-confidence", confidence);
+
+    if (confidence) {
+      appendText(
+        row,
+        "small",
+        "vehicle-field-confidence",
+        confidence
+      );
+    }
 
     grid.appendChild(row);
   });
@@ -224,20 +307,36 @@ function renderVehicleProfile(profile) {
   content.appendChild(grid);
 
   const metadata = profile.source_metadata || profile.sources;
+
   if (metadata) {
     const sourceBox = document.createElement("div");
     sourceBox.className = "vehicle-source-summary";
+
     appendText(sourceBox, "strong", "", "Источники данных");
 
     if (Array.isArray(metadata)) {
-      appendText(sourceBox, "p", "meta", metadata.map(displayValue).join(", "));
+      appendText(
+        sourceBox,
+        "p",
+        "meta",
+        metadata.map(displayValue).join(", ")
+      );
     } else if (typeof metadata === "object") {
       Object.entries(metadata).forEach(([key, value]) => {
-        appendText(sourceBox, "p", "meta",
-          humanizeField(key) + ": " + displayValue(value));
+        appendText(
+          sourceBox,
+          "p",
+          "meta",
+          humanizeField(key) + ": " + displayValue(value)
+        );
       });
     } else {
-      appendText(sourceBox, "p", "meta", displayValue(metadata));
+      appendText(
+        sourceBox,
+        "p",
+        "meta",
+        displayValue(metadata)
+      );
     }
 
     content.appendChild(sourceBox);
@@ -251,7 +350,10 @@ function collectConflicts(profile, explicitConflicts) {
 
   if (Array.isArray(explicitConflicts)) {
     explicitConflicts.forEach(item => conflicts.push(item));
-  } else if (explicitConflicts && typeof explicitConflicts === "object") {
+  } else if (
+    explicitConflicts &&
+    typeof explicitConflicts === "object"
+  ) {
     Object.entries(explicitConflicts).forEach(([key, value]) => {
       conflicts.push(
         value && typeof value === "object"
@@ -265,7 +367,13 @@ function collectConflicts(profile, explicitConflicts) {
 
   Object.entries(fields || {}).forEach(([key, field]) => {
     if (!field || typeof field !== "object") return;
-    if (field.status !== "conflict" && field.confidence !== "source_conflict") return;
+
+    if (
+      field.status !== "conflict" &&
+      field.confidence !== "source_conflict"
+    ) {
+      return;
+    }
 
     if (!conflicts.some(item =>
       (item.field || item.key || item.name) === key
@@ -280,11 +388,15 @@ function collectConflicts(profile, explicitConflicts) {
 function renderVehicleConflicts(profile, explicitConflicts) {
   const container = $("vehicleConflicts");
   const content = $("vehicleConflictsContent");
+
   if (!container || !content) return;
 
   content.replaceChildren();
 
-  const conflicts = collectConflicts(profile, explicitConflicts);
+  const conflicts = collectConflicts(
+    profile,
+    explicitConflicts
+  );
 
   if (!conflicts.length) {
     container.hidden = true;
@@ -295,10 +407,23 @@ function renderVehicleConflicts(profile, explicitConflicts) {
     const card = document.createElement("div");
     card.className = "vehicle-conflict-item";
 
-    const key = conflict.field || conflict.key || conflict.name || "Характеристика";
-    appendText(card, "strong", "vehicle-conflict-title", humanizeField(key));
+    const key =
+      conflict.field ||
+      conflict.key ||
+      conflict.name ||
+      "Характеристика";
 
-    const values = conflict.values || conflict.options || conflict.variants;
+    appendText(
+      card,
+      "strong",
+      "vehicle-conflict-title",
+      humanizeField(key)
+    );
+
+    const values =
+      conflict.values ||
+      conflict.options ||
+      conflict.variants;
 
     if (Array.isArray(values)) {
       values.forEach(value => {
@@ -310,23 +435,47 @@ function renderVehicleConflicts(profile, explicitConflicts) {
           ? value.value ?? value.result ?? value.data
           : value;
 
-        appendText(card, "p", "vehicle-conflict-value",
-          displayValue(actualValue) + (source ? " · Источник: " + source : ""));
+        appendText(
+          card,
+          "p",
+          "vehicle-conflict-value",
+          displayValue(actualValue) +
+            (source ? " · Источник: " + source : "")
+        );
       });
     } else if (values && typeof values === "object") {
       Object.entries(values).forEach(([source, value]) => {
-        appendText(card, "p", "vehicle-conflict-value",
-          source + ": " + displayValue(value));
+        appendText(
+          card,
+          "p",
+          "vehicle-conflict-value",
+          source + ": " + displayValue(value)
+        );
       });
     } else if (conflict.value !== undefined) {
-      appendText(card, "p", "vehicle-conflict-value", displayValue(conflict.value));
+      appendText(
+        card,
+        "p",
+        "vehicle-conflict-value",
+        displayValue(conflict.value)
+      );
     } else {
-      appendText(card, "p", "vehicle-conflict-value",
-        "Источники сообщили разные значения. Подробности не предоставлены сервером.");
+      appendText(
+        card,
+        "p",
+        "vehicle-conflict-value",
+        "Источники сообщили разные значения. Подробности не предоставлены сервером."
+      );
     }
 
-    const note = conflict.message || conflict.description || conflict.reason;
-    if (note) appendText(card, "p", "meta", displayValue(note));
+    const note =
+      conflict.message ||
+      conflict.description ||
+      conflict.reason;
+
+    if (note) {
+      appendText(card, "p", "meta", displayValue(note));
+    }
 
     content.appendChild(card);
   });
@@ -341,23 +490,28 @@ async function identifyVehicle() {
   const btn = $("identifyBtn");
 
   if (value.length < 5) {
-    out.textContent = "Введите VIN или номер FRAME (не менее 5 символов).";
+    out.textContent =
+      "Введите VIN или номер FRAME (не менее 5 символов).";
     return;
   }
 
   clearVehicleProfile();
+
   btn.disabled = true;
   out.textContent = "Определяем автомобиль…";
 
   try {
     const data = await requestJson("/api/vehicle/identify", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({ kind, value })
     });
 
     if (data.status !== "identified") {
-      out.textContent = data.message || "Автомобиль не определён.";
+      out.textContent =
+        data.message || "Автомобиль не определён.";
       return;
     }
 
@@ -380,39 +534,54 @@ async function identifyVehicle() {
       makeSelect.value = option.value;
     }
 
-    if (data.model) $("model").value = data.model;
-    if (data.year) $("year").value = String(data.year);
+    if (data.model) {
+      $("model").value = data.model;
+    }
+
+    if (data.year) {
+      $("year").value = String(data.year);
+    }
 
     if (data.vehicle_profile) {
       renderVehicleProfile(data.vehicle_profile);
-      renderVehicleConflicts(data.vehicle_profile, data.profile_conflicts);
-    } else if (data.profile_conflicts) {
-      renderVehicleConflicts({}, data.profile_conflicts);
+
+      renderVehicleConflicts(
+        data.vehicle_profile,
+        data.source_conflicts || data.profile_conflicts
+      );
+    } else if (data.profile_conflicts || data.source_conflicts) {
+      renderVehicleConflicts(
+        {},
+        data.source_conflicts || data.profile_conflicts
+      );
     }
 
-    const warnings = [];
-    if (data.profile_conflicts && (
-      Array.isArray(data.profile_conflicts)
-        ? data.profile_conflicts.length
-        : Object.keys(data.profile_conflicts).length
-    )) {
-      warnings.push("Обнаружены расхождения между источниками.");
-    }
+    const conflicts =
+      data.source_conflicts ||
+      data.profile_conflicts;
 
-    if (data.vehicle_profile) {
-      out.textContent =
-        (data.message || "Автомобиль определён.") +
-        " Профиль автомобиля получен.";
-    } else {
-      out.textContent =
-        (data.message || "Автомобиль определён.") +
-        " Подробный профиль сервером не предоставлен.";
-    }
+    const hasConflicts = Array.isArray(conflicts)
+      ? conflicts.length > 0
+      : Boolean(
+          conflicts &&
+          typeof conflicts === "object" &&
+          Object.keys(conflicts).length
+        );
 
-    if (warnings.length) out.textContent += " " + warnings.join(" ");
+    out.textContent =
+      (data.message || "Автомобиль определён.") +
+      (data.vehicle_profile
+        ? " Профиль автомобиля получен."
+        : " Подробный профиль сервером не предоставлен.");
+
+    if (hasConflicts) {
+      out.textContent +=
+        " Обнаружены расхождения между источниками.";
+    }
 
   } catch (error) {
-    out.textContent = error.message || "Не удалось определить автомобиль.";
+    out.textContent =
+      error.message || "Не удалось определить автомобиль.";
   } finally {
     btn.disabled = false;
   }
@@ -434,7 +603,9 @@ async function runSearch() {
   try {
     const data = await requestJson("/api/search", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({
         query_type,
         query,
@@ -445,8 +616,11 @@ async function runSearch() {
 
     renderResults(data);
     await loadHistory();
+
   } catch (error) {
-    showNotice(error.message || "Не удалось выполнить поиск.");
+    showNotice(
+      error.message || "Не удалось выполнить поиск."
+    );
   } finally {
     btn.disabled = false;
     btn.textContent = "Найти запчасть";
@@ -455,6 +629,7 @@ async function runSearch() {
 
 async function runBulkSearch() {
   const btn = $("bulkBtn");
+
   const items = $("bulkItems").value
     .split(/\n|,|;/)
     .map(item => item.trim())
@@ -476,7 +651,9 @@ async function runBulkSearch() {
   try {
     const data = await requestJson("/api/bulk-search", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({
         query_type: $("bulkKind").value,
         items,
@@ -487,8 +664,11 @@ async function runBulkSearch() {
 
     renderResults(data);
     await loadHistory();
+
   } catch (error) {
-    showNotice(error.message || "Не удалось обработать список.");
+    showNotice(
+      error.message || "Не удалось обработать список."
+    );
   } finally {
     btn.disabled = false;
     btn.textContent = "Подобрать список";
@@ -502,77 +682,114 @@ function showNotice(message) {
   const notice = document.createElement("div");
   notice.className = "notice";
   notice.textContent = message;
+
   out.appendChild(notice);
 }
 
 function createButton(text, className, onClick) {
   const button = document.createElement("button");
+
   button.type = "button";
   button.textContent = text;
   button.className = className;
+
   button.addEventListener("click", onClick);
+
   return button;
 }
 
 async function selectPart(resultId, part, status) {
   if (!resultId) {
-    status.textContent = "Не найден ID результата. Повторите поиск.";
+    status.textContent =
+      "Не найден ID результата. Повторите поиск.";
     return;
   }
 
   if (!part.article) {
-    status.textContent = "У этой позиции отсутствует артикул.";
+    status.textContent =
+      "У этой позиции отсутствует артикул.";
     return;
   }
 
-  const buttons = status.parentElement.querySelectorAll("button");
-  buttons.forEach(button => button.disabled = true);
+  const buttons =
+    status.parentElement.querySelectorAll("button");
+
+  buttons.forEach(button => {
+    button.disabled = true;
+  });
+
   status.textContent = "Сохраняем выбор…";
 
   try {
-    await requestJson(`/api/results/${resultId}/select`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        article: String(part.article),
-        brand: part.brand || null
-      })
-    });
+    await requestJson(
+      `/api/results/${resultId}/select`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          article: String(part.article),
+          brand: part.brand || null
+        })
+      }
+    );
 
     status.textContent = "Выбор сохранён.";
+
   } catch (error) {
-    status.textContent = error.message || "Не удалось сохранить выбор.";
+    status.textContent =
+      error.message || "Не удалось сохранить выбор.";
   } finally {
-    buttons.forEach(button => button.disabled = false);
+    buttons.forEach(button => {
+      button.disabled = false;
+    });
   }
 }
 
-async function sendFeedback(resultId, part, feedback, status) {
+async function sendFeedback(
+  resultId,
+  part,
+  feedback,
+  status
+) {
   if (!resultId) {
-    status.textContent = "Не найден ID результата. Повторите поиск.";
+    status.textContent =
+      "Не найден ID результата. Повторите поиск.";
     return;
   }
 
   if (!part.article) {
-    status.textContent = "У этой позиции отсутствует артикул.";
+    status.textContent =
+      "У этой позиции отсутствует артикул.";
     return;
   }
 
-  const buttons = status.parentElement.querySelectorAll("button");
-  buttons.forEach(button => button.disabled = true);
+  const buttons =
+    status.parentElement.querySelectorAll("button");
+
+  buttons.forEach(button => {
+    button.disabled = true;
+  });
+
   status.className = "meta feedback-status";
   status.textContent = "Сохраняем оценку…";
 
   try {
-    await requestJson(`/api/results/${resultId}/feedback`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        feedback,
-        article: String(part.article),
-        brand: part.brand || null
-      })
-    });
+    await requestJson(
+      `/api/results/${resultId}/feedback`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          feedback,
+          article: String(part.article),
+          brand: part.brand || null
+        })
+      }
+    );
 
     const labels = {
       fits: "Подтверждено: подошло.",
@@ -588,12 +805,16 @@ async function sendFeedback(resultId, part, feedback, status) {
 
     status.textContent = labels[feedback];
     status.classList.add(classes[feedback]);
+
     await loadHistory();
 
   } catch (error) {
-    status.textContent = error.message || "Не удалось сохранить оценку.";
+    status.textContent =
+      error.message || "Не удалось сохранить оценку.";
   } finally {
-    buttons.forEach(button => button.disabled = false);
+    buttons.forEach(button => {
+      button.disabled = false;
+    });
   }
 }
 
@@ -603,7 +824,8 @@ function createPartActions(resultId, part) {
 
   const status = document.createElement("div");
   status.className = "meta feedback-status";
-  status.textContent = "Совместимость не подтверждена.";
+  status.textContent =
+    "Совместимость не подтверждена.";
 
   const selectButton = createButton(
     "Выбрать",
@@ -619,30 +841,147 @@ function createPartActions(resultId, part) {
   feedbackButtons.className = "feedback-buttons";
 
   const feedbackOptions = [
-    { label: "Подошло", value: "fits", className: "action-btn feedback-btn-fits" },
-    { label: "Не подошло", value: "does_not_fit", className: "action-btn feedback-btn-no" },
-    { label: "Не проверено", value: "not_checked", className: "action-btn feedback-btn-unknown" }
+    {
+      label: "Подошло",
+      value: "fits",
+      className: "action-btn feedback-btn-fits"
+    },
+    {
+      label: "Не подошло",
+      value: "does_not_fit",
+      className: "action-btn feedback-btn-no"
+    },
+    {
+      label: "Не проверено",
+      value: "not_checked",
+      className: "action-btn feedback-btn-unknown"
+    }
   ];
 
   feedbackOptions.forEach(option => {
-    feedbackButtons.appendChild(createButton(
-      option.label,
-      option.className,
-      () => sendFeedback(resultId, part, option.value, status)
-    ));
+    feedbackButtons.appendChild(
+      createButton(
+        option.label,
+        option.className,
+        () => sendFeedback(
+          resultId,
+          part,
+          option.value,
+          status
+        )
+      )
+    );
   });
 
-  box.append(selectButton, feedbackTitle, feedbackButtons, status);
+  box.append(
+    selectButton,
+    feedbackTitle,
+    feedbackButtons,
+    status
+  );
+
   return box;
 }
 
-function renderPart(parent, resultId, part, label, isOriginal = false) {
+/*
+ * Классификация производителя.
+ *
+ * Важно:
+ * 1. Основная найденная позиция не является оригиналом автоматически.
+ * 2. Оригинал определяется только по явному подтверждению backend.
+ * 3. ROSSKO cross reference означает аналог, а не оригинал.
+ * 4. Если данных недостаточно — Не определено.
+ */
+
+function getPartClassification(part) {
+  const classification = String(
+    part.classification || ""
+  ).trim().toLowerCase();
+
+  const label = String(
+    part.classification_label || ""
+  ).trim();
+
+  const source = String(
+    part.classification_source ||
+    part.classification_reason ||
+    ""
+  ).trim();
+
+  if (
+    classification === "original" &&
+    part.is_original === true
+  ) {
+    return {
+      key: "original",
+      label: "Оригинал OEM",
+      description: label || "Производитель подтверждён.",
+      className: "classification-original"
+    };
+  }
+
+  if (classification === "analog") {
+    return {
+      key: "analog",
+      label: "Аналог",
+      description:
+        label || source || "Аналоговая запчасть.",
+      className: "classification-analog"
+    };
+  }
+
+  return {
+    key: "unknown",
+    label: "Не определено",
+    description:
+      label ||
+      source ||
+      "Статус оригинальности производителя не подтверждён.",
+    className: "classification-unknown"
+  };
+}
+
+function renderClassification(parent, part) {
+  const classification = getPartClassification(part);
+
+  const box = document.createElement("div");
+  box.className =
+    "part-classification " + classification.className;
+
+  const title = document.createElement("strong");
+  title.textContent = classification.label;
+
+  const description = document.createElement("small");
+  description.textContent = classification.description;
+
+  box.append(title, description);
+  parent.appendChild(box);
+
+  return classification;
+}
+
+function renderPart(parent, resultId, part, label) {
   if (typeof part === "string") {
-    part = { article: part, brand: null, name: part };
+    part = {
+      article: part,
+      brand: null,
+      name: part,
+      classification: "unknown"
+    };
+  }
+
+  if (!part || typeof part !== "object") {
+    return;
   }
 
   const section = document.createElement("div");
-  section.className = isOriginal ? "original-item" : "analog-item";
+
+  const classification = getPartClassification(part);
+
+  section.className =
+    classification.key === "original"
+      ? "original-item"
+      : "analog-item";
 
   const headingRow = document.createElement("div");
   headingRow.className = "part-heading";
@@ -651,13 +990,15 @@ function renderPart(parent, resultId, part, label, isOriginal = false) {
   heading.textContent = label;
 
   const type = document.createElement("span");
-  type.className = "part-type";
-  type.textContent = isOriginal ? "Оригинал / найдено" : "Аналог";
+  type.className =
+    "part-type " + classification.className;
+  type.textContent = classification.label;
 
   headingRow.append(heading, type);
 
   const details = document.createElement("div");
   details.className = "meta";
+
   details.textContent =
     `Название: ${part.name || "—"} · ` +
     `Артикул: ${part.article || "—"} · ` +
@@ -666,7 +1007,61 @@ function renderPart(parent, resultId, part, label, isOriginal = false) {
     `Наличие: ${part.availability || "не проверено"}`;
 
   section.append(headingRow, details);
-  if (part.article) section.appendChild(createPartActions(resultId, part));
+
+  renderClassification(section, part);
+
+  if (part.oem_reference) {
+    appendText(
+      section,
+      "div",
+      "meta",
+      "Исходный OEM-номер запроса: " + part.oem_reference
+    );
+  }
+
+  if (part.oem_article) {
+    appendText(
+      section,
+      "div",
+      "meta",
+      "OEM-артикул: " + part.oem_article
+    );
+  }
+
+  if (part.source || part.supplier) {
+    appendText(
+      section,
+      "div",
+      "meta",
+      "Источник предложения: " +
+        (part.source || part.supplier)
+    );
+  }
+
+  if (part.fitment) {
+    appendText(
+      section,
+      "div",
+      "meta",
+      "Совместимость: " + part.fitment
+    );
+  }
+
+  if (part.learning_message) {
+    appendText(
+      section,
+      "div",
+      "meta",
+      "История обучения: " + part.learning_message
+    );
+  }
+
+  if (part.article) {
+    section.appendChild(
+      createPartActions(resultId, part)
+    );
+  }
+
   parent.appendChild(section);
 }
 
@@ -677,14 +1072,18 @@ function renderResults(data) {
   const note = document.createElement("div");
   note.className = "notice";
   note.textContent = data.notice || "Результаты поиска.";
+
   out.appendChild(note);
 
-  const results = Array.isArray(data.results) ? data.results : [];
+  const results = Array.isArray(data.results)
+    ? data.results
+    : [];
 
   if (!results.length) {
     const empty = document.createElement("div");
     empty.className = "notice";
     empty.textContent = "По этому запросу результатов нет.";
+
     out.appendChild(empty);
     return;
   }
@@ -694,10 +1093,12 @@ function renderResults(data) {
     card.className = "result";
 
     const title = document.createElement("h3");
-    title.textContent = `${index + 1}. ${item.name || "Без названия"}`;
+    title.textContent =
+      `${index + 1}. ${item.name || "Без названия"}`;
 
     const meta = document.createElement("div");
     meta.className = "meta";
+
     meta.textContent =
       `Запрос: ${item.searched_for || "—"} · ` +
       `Артикул: ${item.article || "—"} · ` +
@@ -707,6 +1108,7 @@ function renderResults(data) {
 
     const tag = document.createElement("span");
     tag.className = "tag";
+
     tag.textContent =
       `${item.status || "Требуется проверка"} · ` +
       `${item.fitment || "Совместимость не подтверждена"}`;
@@ -714,13 +1116,22 @@ function renderResults(data) {
     card.append(title, meta, tag);
 
     if (item.article) {
-      renderPart(card, item.result_id, item, "Основная найденная позиция", true);
+      renderPart(
+        card,
+        item.result_id,
+        item,
+        "Основная найденная позиция"
+      );
     }
 
-    if (Array.isArray(item.analogs) && item.analogs.length) {
+    if (
+      Array.isArray(item.analogs) &&
+      item.analogs.length
+    ) {
       const analogTitle = document.createElement("h4");
       analogTitle.className = "analog-title";
-      analogTitle.textContent = `АНАЛОГИ (${item.analogs.length})`;
+      analogTitle.textContent =
+        `АНАЛОГИ (${item.analogs.length})`;
 
       const analogSubtitle = document.createElement("p");
       analogSubtitle.className = "analog-subtitle";
@@ -730,12 +1141,19 @@ function renderResults(data) {
       card.append(analogTitle, analogSubtitle);
 
       item.analogs.forEach((analog, analogIndex) => {
-        renderPart(card, item.result_id, analog, `Аналог №${analogIndex + 1}`, false);
+        renderPart(
+          card,
+          item.result_id,
+          analog,
+          `Аналог №${analogIndex + 1}`
+        );
       });
+
     } else {
       const emptyAnalogs = document.createElement("div");
       emptyAnalogs.className = "meta";
       emptyAnalogs.textContent = "Аналоги не найдены.";
+
       card.appendChild(emptyAnalogs);
     }
 
@@ -748,7 +1166,10 @@ async function loadHistory() {
 
   try {
     const data = await requestJson("/api/history");
-    const items = Array.isArray(data.items) ? data.items : [];
+
+    const items = Array.isArray(data.items)
+      ? data.items
+      : [];
 
     if (!items.length) {
       el.textContent = "Пока нет запросов.";
@@ -771,6 +1192,7 @@ async function loadHistory() {
 
       el.appendChild(row);
     });
+
   } catch {
     el.textContent = "История временно недоступна.";
   }
@@ -783,19 +1205,32 @@ function updateBulkCount() {
     .filter(Boolean);
 
   const count = items.length;
+
   $("bulkCount").textContent = count;
-  $("bulkCount").style.color = count > 50 ? "#ff8c8c" : "";
+  $("bulkCount").style.color =
+    count > 50 ? "#ff8c8c" : "";
+
   $("bulkBtn").disabled = count > 50;
 }
 
 function initApp() {
-  $("bulkItems").addEventListener("input", updateBulkCount);
+  $("bulkItems").addEventListener(
+    "input",
+    updateBulkCount
+  );
+
   updateBulkCount();
   loadHistory();
 }
 
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initApp);
+  document.addEventListener(
+    "DOMContentLoaded",
+    initApp
+  );
 } else {
   initApp();
 }
+
+
+
