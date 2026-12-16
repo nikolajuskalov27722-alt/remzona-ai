@@ -15,6 +15,7 @@ from database import (
 )
 from search import demo_search, demo_bulk_search
 from rossko import RosskoClient, RosskoNotConfigured
+from vinroku import lookup_vehicle
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -87,6 +88,7 @@ def health():
         "mode": "demo",
         "rossko_configured": rossko_configured,
         "live_supplier_search": False,
+        "vin_decoder": "vinroku",
     }
 
 
@@ -153,7 +155,6 @@ def bulk_search(req: BulkRequest):
         req.year,
     )
 
-    # Вся партия сохраняется одной записью.
     save_bulk_search(
         req.query_type,
         items,
@@ -174,22 +175,78 @@ def bulk_search(req: BulkRequest):
 
 @app.post("/api/vehicle/identify")
 def identify_vehicle(req: VehicleRequest):
-    raw = req.value.strip()
+    try:
+        data = lookup_vehicle(req.value)
 
-    if len(raw) < 5:
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        )
+
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=502,
+            detail=str(error),
+        )
+
+    vehicle = data.get("exactMatch") or {}
+
+    if not vehicle:
+        matches = data.get("matches") or []
+        if matches:
+            vehicle = matches[0]
+
+    references = data.get("catalogReferences") or []
+    catalog = references[0] if references else {}
+
+    manufacturer = (
+        vehicle.get("manufacturer")
+        or catalog.get("manufacturer")
+    )
+
+    model = (
+        vehicle.get("modelName")
+        or vehicle.get("model")
+        or catalog.get("model")
+    )
+
+    year = (
+        vehicle.get("productionYear")
+        or catalog.get("productionYear")
+    )
+
+    if not manufacturer and not model:
         return {
-            "status": "invalid",
-            "message": "Проверьте VIN или номер FRAME.",
+            "status": "not_found",
+            "message": (
+                "Автомобиль не удалось определить. "
+                "Проверьте VIN или FRAME."
+            ),
+            "accuracy": data.get("accuracy"),
         }
 
+    engine_list = catalog.get("engines") or []
+
     return {
-        "status": "needs_provider",
+        "status": "identified",
         "message": (
-            "Автоматическое определение автомобиля пока "
-            "не подключено. Укажите данные автомобиля вручную."
+            f"Автомобиль: {manufacturer or '—'} "
+            f"{model or ''}. "
+            f"Год: {year or 'не определён'}. "
+            f"Двигатель: "
+            f"{', '.join(engine_list) if engine_list else 'не определён'}."
         ),
+        "make": manufacturer,
+        "model": model,
+        "year": year,
+        "model_code": vehicle.get("modelCode"),
+        "engines": engine_list,
+        "drives": catalog.get("drives") or [],
+        "gearboxes": catalog.get("gearboxes") or [],
+        "accuracy": data.get("accuracy"),
         "input_type": req.kind,
-        "input": raw,
+        "input": req.value.strip().upper(),
     }
 
 
