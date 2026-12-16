@@ -883,16 +883,6 @@ function createPartActions(resultId, part) {
   return box;
 }
 
-/*
- * Классификация производителя.
- *
- * Важно:
- * 1. Основная найденная позиция не является оригиналом автоматически.
- * 2. Оригинал определяется только по явному подтверждению backend.
- * 3. ROSSKO cross reference означает аналог, а не оригинал.
- * 4. Если данных недостаточно — Не определено.
- */
-
 function getPartClassification(part) {
   const classification = String(
     part.classification || ""
@@ -939,25 +929,6 @@ function getPartClassification(part) {
       "Статус оригинальности производителя не подтверждён.",
     className: "classification-unknown"
   };
-}
-
-function renderClassification(parent, part) {
-  const classification = getPartClassification(part);
-
-  const box = document.createElement("div");
-  box.className =
-    "part-classification " + classification.className;
-
-  const title = document.createElement("strong");
-  title.textContent = classification.label;
-
-  const description = document.createElement("small");
-  description.textContent = classification.description;
-
-  box.append(title, description);
-  parent.appendChild(box);
-
-  return classification;
 }
 
 function renderPart(parent, resultId, part, label) {
@@ -1008,8 +979,6 @@ function renderPart(parent, resultId, part, label) {
 
   section.append(headingRow, details);
 
-  renderClassification(section, part);
-
   if (part.oem_reference) {
     appendText(
       section,
@@ -1025,6 +994,24 @@ function renderPart(parent, resultId, part, label) {
       "div",
       "meta",
       "OEM-артикул: " + part.oem_article
+    );
+  }
+
+  if (part.classification_reason) {
+    appendText(
+      section,
+      "div",
+      "meta",
+      "Основание классификации: " + part.classification_reason
+    );
+  }
+
+  if (part.classification_source) {
+    appendText(
+      section,
+      "div",
+      "meta",
+      "Источник классификации: " + part.classification_source
     );
   }
 
