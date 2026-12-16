@@ -27,7 +27,7 @@ STATIC_DIR = BASE_DIR / "static"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
-    version="0.3.0",
+    version="0.3.1",
 )
 
 app.mount(
@@ -77,22 +77,14 @@ def search_single_item(query, query_type, make=None, model=None, year=None):
 
     if client is None:
         return demo_search(
-            query_type,
-            query,
-            make,
-            model,
-            year,
+            query_type, query, make, model, year
         ), "demo"
 
     try:
-        results = client.search(query)
-        return results, "rossko"
+        return client.search(query), "rossko"
 
     except ValueError as error:
-        raise HTTPException(
-            status_code=422,
-            detail=str(error),
-        )
+        raise HTTPException(status_code=422, detail=str(error))
 
     except RosskoAPIError as error:
         raise HTTPException(
@@ -122,14 +114,14 @@ def home():
 
 @app.get("/api/health")
 def health():
-    client = get_rossko_client()
+    configured = get_rossko_client() is not None
 
     return {
         "status": "ok",
-        "version": "0.3.0",
-        "mode": "rossko" if client else "demo",
-        "rossko_configured": client is not None,
-        "live_supplier_search": client is not None,
+        "version": "0.3.1",
+        "mode": "configured" if configured else "demo",
+        "rossko_configured": configured,
+        "live_supplier_search": "not_verified",
         "vin_decoder": "vinroku",
     }
 
@@ -169,17 +161,14 @@ def search(req: SearchRequest):
         len(results),
     )
 
-    if mode == "rossko":
-        notice = (
-            "Результаты получены от ROSSKO. "
-            "Совместимость с автомобилем требует проверки."
-        )
-    else:
-        notice = (
-            "Демонстрационные данные. "
-            "Это не подтверждение цены, наличия "
-            "или совместимости."
-        )
+    notice = (
+        "Результаты получены от ROSSKO. "
+        "Совместимость с автомобилем требует проверки."
+        if mode == "rossko"
+        else
+        "Демонстрационные данные. "
+        "Цена, наличие и совместимость не подтверждены."
+    )
 
     return {
         "mode": mode,
@@ -193,7 +182,7 @@ def bulk_search(req: BulkRequest):
     items = [
         item.strip()
         for item in req.items
-        if item and item.strip()
+        if isinstance(item, str) and item.strip()
     ]
 
     if not items:
@@ -209,6 +198,8 @@ def bulk_search(req: BulkRequest):
         )
 
     client = get_rossko_client()
+    errors = []
+    results = []
 
     if client is None:
         results = demo_bulk_search(
@@ -221,13 +212,13 @@ def bulk_search(req: BulkRequest):
         mode = "demo"
 
     else:
-        results = []
-
         for item in items:
             try:
                 item_results = client.search(item)
 
                 if item_results:
+                    for result in item_results:
+                        result.setdefault("searched_for", item)
                     results.extend(item_results)
                 else:
                     results.append({
@@ -242,23 +233,40 @@ def bulk_search(req: BulkRequest):
                         "searched_for": item,
                     })
 
-            except ValueError as error:
-                raise HTTPException(
-                    status_code=422,
-                    detail=str(error),
-                )
-
-            except RosskoAPIError as error:
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Ошибка ROSSKO для позиции «{item}»: {error}",
-                )
+            except (ValueError, RosskoAPIError) as error:
+                errors.append({
+                    "query": item,
+                    "error": str(error),
+                })
+                results.append({
+                    "name": "Ошибка поиска",
+                    "article": None,
+                    "brand": None,
+                    "price": None,
+                    "availability": "Не проверено",
+                    "analogs": [],
+                    "fitment": "Не подтверждена",
+                    "status": "Ошибка ROSSKO",
+                    "searched_for": item,
+                    "error": str(error),
+                })
 
             except Exception:
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Ошибка обработки позиции «{item}».",
-                )
+                errors.append({
+                    "query": item,
+                    "error": "Ошибка обработки запроса.",
+                })
+                results.append({
+                    "name": "Ошибка поиска",
+                    "article": None,
+                    "brand": None,
+                    "price": None,
+                    "availability": "Не проверено",
+                    "analogs": [],
+                    "fitment": "Не подтверждена",
+                    "status": "Ошибка обработки",
+                    "searched_for": item,
+                })
 
         mode = "rossko"
 
@@ -269,21 +277,21 @@ def bulk_search(req: BulkRequest):
         len(results),
     )
 
-    if mode == "rossko":
-        notice = (
-            "Пакетный поиск выполнен через ROSSKO. "
-            "Совместимость деталей требует проверки."
-        )
-    else:
-        notice = (
-            "Демонстрационный режим: "
-            "реальные каталоги поставщиков не использованы."
-        )
+    notice = (
+        "Пакетный поиск выполнен через ROSSKO. "
+        "Совместимость деталей требует проверки."
+        if mode == "rossko"
+        else
+        "Демонстрационный режим: "
+        "реальные каталоги поставщиков не использованы."
+    )
 
     return {
         "mode": mode,
         "notice": notice,
         "total": len(results),
+        "successful": len(results) - len(errors),
+        "errors": errors,
         "results": results,
     }
 
@@ -294,16 +302,10 @@ def identify_vehicle(req: VehicleRequest):
         data = lookup_vehicle(req.value)
 
     except ValueError as error:
-        raise HTTPException(
-            status_code=422,
-            detail=str(error),
-        )
+        raise HTTPException(status_code=422, detail=str(error))
 
     except RuntimeError as error:
-        raise HTTPException(
-            status_code=502,
-            detail=str(error),
-        )
+        raise HTTPException(status_code=502, detail=str(error))
 
     vehicle = data.get("exactMatch") or {}
 
@@ -372,22 +374,20 @@ def history():
 
 @app.get("/api/rossko-status")
 def rossko_status():
-    client = get_rossko_client()
+    configured = get_rossko_client() is not None
 
-    if client is None:
+    if not configured:
         return {
             "configured": False,
             "live_enabled": False,
-            "message": (
-                "Не заданы ROSSKO_KEY1 и ROSSKO_KEY2."
-            ),
+            "message": "Не заданы ROSSKO_KEY1 и ROSSKO_KEY2.",
         }
 
     return {
         "configured": True,
-        "live_enabled": True,
+        "live_enabled": "not_verified",
         "message": (
             "Ключи ROSSKO найдены. "
-            "Проверка реального поиска ещё требуется."
+            "Работоспособность API проверяется реальным поиском."
         ),
     }
