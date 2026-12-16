@@ -1,5 +1,6 @@
 
 from pathlib import Path
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
@@ -27,7 +28,7 @@ STATIC_DIR = BASE_DIR / "static"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
-    version="0.3.1",
+    version="0.4.0",
 )
 
 app.mount(
@@ -42,6 +43,15 @@ def startup():
     init_db()
 
 
+SORT_OPTIONS = Literal[
+    "relevance",
+    "price_asc",
+    "price_desc",
+    "availability",
+    "delivery",
+]
+
+
 class SearchRequest(BaseModel):
     query_type: Literal["vin", "frame", "oem", "name"]
     query: str = Field(min_length=2, max_length=120)
@@ -49,6 +59,8 @@ class SearchRequest(BaseModel):
     model: str | None = None
     year: str | None = None
     vehicle_ref: str | None = None
+    brands: list[str] = Field(default_factory=list, max_length=50)
+    sort_by: SORT_OPTIONS = "relevance"
 
 
 class BulkRequest(BaseModel):
@@ -58,6 +70,8 @@ class BulkRequest(BaseModel):
     model: str | None = None
     year: str | None = None
     vehicle_ref: str | None = None
+    brands: list[str] = Field(default_factory=list, max_length=50)
+    sort_by: SORT_OPTIONS = "relevance"
 
 
 class VehicleRequest(BaseModel):
@@ -72,19 +86,138 @@ def get_rossko_client():
         return None
 
 
-def search_single_item(query, query_type, make=None, model=None, year=None):
+def parse_sort_number(value):
+    if value is None or isinstance(value, bool):
+        return None
+
+    try:
+        normalized = str(value).strip().replace(",", ".")
+
+        if not normalized:
+            return None
+
+        number = Decimal(normalized)
+
+        if not number.is_finite():
+            return None
+
+        return number
+
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def get_delivery_sort_value(item):
+    """
+    Используем только числовые значения срока.
+    Текстовые описания не преобразуем в дни без подтверждения формата.
+    """
+    values = []
+
+    stocks = item.get("stocks") or []
+
+    for stock in stocks:
+        if not isinstance(stock, dict):
+            continue
+
+        value = parse_sort_number(
+            stock.get("delivery_days")
+        )
+
+        if value is not None and value >= 0:
+            values.append(value)
+
+    return min(values) if values else None
+
+
+def apply_preferences(results, brands=None, sort_by="relevance"):
+    """
+    Фильтрация и сортировка результатов ROSSKO.
+    Пустой список брендов означает поиск по всем брендам.
+    """
+    output = list(results)
+
+    selected_brands = {
+        str(brand).strip().casefold()
+        for brand in (brands or [])
+        if str(brand).strip()
+    }
+
+    if selected_brands:
+        output = [
+            item
+            for item in output
+            if str(item.get("brand") or "").strip().casefold()
+            in selected_brands
+        ]
+
+    if sort_by == "price_asc":
+        output.sort(
+            key=lambda item: (
+                parse_sort_number(item.get("price")) is None,
+                parse_sort_number(item.get("price"))
+                if parse_sort_number(item.get("price")) is not None
+                else Decimal("Infinity"),
+            )
+        )
+
+    elif sort_by == "price_desc":
+        output.sort(
+            key=lambda item: (
+                parse_sort_number(item.get("price")) is None,
+                -parse_sort_number(item.get("price"))
+                if parse_sort_number(item.get("price")) is not None
+                else Decimal("Infinity"),
+            )
+        )
+
+    elif sort_by == "availability":
+        output.sort(
+            key=lambda item: (
+                item.get("stock_count") is None,
+                -(item.get("stock_count") or 0),
+            )
+        )
+
+    elif sort_by == "delivery":
+        output.sort(
+            key=lambda item: (
+                get_delivery_sort_value(item) is None,
+                get_delivery_sort_value(item)
+                if get_delivery_sort_value(item) is not None
+                else Decimal("Infinity"),
+            )
+        )
+
+    return output
+
+
+def search_single_item(
+    query,
+    query_type,
+    make=None,
+    model=None,
+    year=None,
+):
     client = get_rossko_client()
 
     if client is None:
         return demo_search(
-            query_type, query, make, model, year
+            query_type,
+            query,
+            make,
+            model,
+            year,
         ), "demo"
 
     try:
         return client.search(query), "rossko"
 
     except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error))
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        )
 
     except RosskoAPIError as error:
         raise HTTPException(
@@ -118,7 +251,7 @@ def health():
 
     return {
         "status": "ok",
-        "version": "0.3.1",
+        "version": "0.4.0",
         "mode": "configured" if configured else "demo",
         "rossko_configured": configured,
         "live_supplier_search": "not_verified",
@@ -154,6 +287,12 @@ def search(req: SearchRequest):
         )
         mode = "demo"
 
+    results = apply_preferences(
+        results,
+        req.brands,
+        req.sort_by,
+    )
+
     save_search(
         req.query_type,
         query,
@@ -173,6 +312,9 @@ def search(req: SearchRequest):
     return {
         "mode": mode,
         "notice": notice,
+        "total": len(results),
+        "sort_by": req.sort_by,
+        "selected_brands": req.brands,
         "results": results,
     }
 
@@ -200,6 +342,7 @@ def bulk_search(req: BulkRequest):
     client = get_rossko_client()
     errors = []
     results = []
+    successful_queries = 0
 
     if client is None:
         results = demo_bulk_search(
@@ -209,6 +352,7 @@ def bulk_search(req: BulkRequest):
             req.model,
             req.year,
         )
+        successful_queries = len(items)
         mode = "demo"
 
     else:
@@ -217,9 +361,13 @@ def bulk_search(req: BulkRequest):
                 item_results = client.search(item)
 
                 if item_results:
+                    successful_queries += 1
+
                     for result in item_results:
                         result.setdefault("searched_for", item)
+
                     results.extend(item_results)
+
                 else:
                     results.append({
                         "name": "Результаты не найдены",
@@ -227,8 +375,11 @@ def bulk_search(req: BulkRequest):
                         "brand": None,
                         "price": None,
                         "availability": "Не найдено",
+                        "stock_count": 0,
+                        "has_stock": False,
                         "analogs": [],
                         "fitment": "Не подтверждена",
+                        "fitment_verified": False,
                         "status": "Нет результатов ROSSKO",
                         "searched_for": item,
                     })
@@ -238,14 +389,18 @@ def bulk_search(req: BulkRequest):
                     "query": item,
                     "error": str(error),
                 })
+
                 results.append({
                     "name": "Ошибка поиска",
                     "article": None,
                     "brand": None,
                     "price": None,
                     "availability": "Не проверено",
+                    "stock_count": 0,
+                    "has_stock": False,
                     "analogs": [],
                     "fitment": "Не подтверждена",
+                    "fitment_verified": False,
                     "status": "Ошибка ROSSKO",
                     "searched_for": item,
                     "error": str(error),
@@ -256,19 +411,29 @@ def bulk_search(req: BulkRequest):
                     "query": item,
                     "error": "Ошибка обработки запроса.",
                 })
+
                 results.append({
                     "name": "Ошибка поиска",
                     "article": None,
                     "brand": None,
                     "price": None,
                     "availability": "Не проверено",
+                    "stock_count": 0,
+                    "has_stock": False,
                     "analogs": [],
                     "fitment": "Не подтверждена",
+                    "fitment_verified": False,
                     "status": "Ошибка обработки",
                     "searched_for": item,
                 })
 
         mode = "rossko"
+
+    results = apply_preferences(
+        results,
+        req.brands,
+        req.sort_by,
+    )
 
     save_bulk_search(
         req.query_type,
@@ -290,7 +455,11 @@ def bulk_search(req: BulkRequest):
         "mode": mode,
         "notice": notice,
         "total": len(results),
-        "successful": len(results) - len(errors),
+        "total_queries": len(items),
+        "successful": successful_queries,
+        "failed": len(errors),
+        "sort_by": req.sort_by,
+        "selected_brands": req.brands,
         "errors": errors,
         "results": results,
     }
@@ -302,15 +471,22 @@ def identify_vehicle(req: VehicleRequest):
         data = lookup_vehicle(req.value)
 
     except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error))
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        )
 
     except RuntimeError as error:
-        raise HTTPException(status_code=502, detail=str(error))
+        raise HTTPException(
+            status_code=502,
+            detail=str(error),
+        )
 
     vehicle = data.get("exactMatch") or {}
 
     if not vehicle:
         matches = data.get("matches") or []
+
         if matches:
             vehicle = matches[0]
 
@@ -369,7 +545,9 @@ def identify_vehicle(req: VehicleRequest):
 
 @app.get("/api/history")
 def history():
-    return {"items": recent_searches()}
+    return {
+        "items": recent_searches(),
+    }
 
 
 @app.get("/api/rossko-status")
