@@ -1,4 +1,3 @@
-
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from typing import Literal
@@ -21,6 +20,7 @@ from database import (
     get_part_knowledge,
     learning_stats,
     recent_learning_examples,
+    recent_feedback,
 )
 
 from search import demo_search, demo_bulk_search
@@ -37,7 +37,7 @@ from vinroku import decode_vehicle
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.8.1"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
@@ -1268,9 +1268,6 @@ def identify_vehicle(req: VehicleRequest):
     if not isinstance(catalog, dict):
         catalog = {}
 
-    # Сначала используем расширенный профиль.
-    # Если поле отсутствует, сохраняем совместимость
-    # с прежней структурой ответа Vinroku.
     make = (
         profile_field(vehicle_profile, "make")
         or vehicle.get("make")
@@ -1312,8 +1309,6 @@ def identify_vehicle(req: VehicleRequest):
     if isinstance(engine_list, str):
         engine_list = [engine_list]
 
-    # Дополняем список двигателя характеристиками NHTSA,
-    # если каталог не вернул готовое описание.
     if not engine_list:
         engine_parts = []
 
@@ -1442,8 +1437,6 @@ def identify_vehicle(req: VehicleRequest):
 
     conflicts = profile_conflicts(vehicle_profile)
 
-    # Добавляем совместимые конфликты старого формата,
-    # если они не представлены в расширенном профиле.
     if isinstance(nhtsa_data, dict):
         comparisons = [
             ("make", make, nhtsa_data.get("Make")),
@@ -1552,7 +1545,6 @@ def identify_vehicle(req: VehicleRequest):
         "status": "identified",
         "message": message,
 
-        # Старые поля для существующего интерфейса.
         "make": make or manufacturer,
         "manufacturer": manufacturer,
         "model": model,
@@ -1569,7 +1561,6 @@ def identify_vehicle(req: VehicleRequest):
         "fuel_type": fuel_type,
         "transmission": transmission,
 
-        # Новые расширенные данные.
         "vehicle_profile": vehicle_profile,
         "engine_code": profile_field(
             vehicle_profile,
@@ -1666,6 +1657,50 @@ def learning_status():
         )
 
 
+@app.get("/api/feedback")
+def feedback_status():
+    """
+    Возвращает последние отзывы пользователей,
+    включая fits, does_not_fit и not_checked.
+    """
+    try:
+        items = recent_feedback(200)
+
+        if not isinstance(items, list):
+            items = []
+
+        counts = {
+            "fits": 0,
+            "does_not_fit": 0,
+            "not_checked": 0,
+        }
+
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+
+            feedback = item.get("feedback")
+
+            if feedback in counts:
+                counts[feedback] += 1
+
+        return {
+            "status": "ok",
+            "total": len(items),
+            "statistics": counts,
+            "items": items,
+        }
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Не удалось получить историю отзывов: "
+                f"{type(error).__name__}"
+            ),
+        )
+
+
 @app.get("/api/history")
 def history():
     return {
@@ -1692,3 +1727,6 @@ def rossko_status():
             "Работоспособность API проверяется реальным поиском."
         ),
     }
+
+
+
