@@ -22,6 +22,9 @@ from database import (
     get_search_result,
     save_selected_part,
     save_feedback,
+    get_part_knowledge,
+    learning_stats,
+    recent_learning_examples,
 )
 
 from search import demo_search, demo_bulk_search
@@ -38,7 +41,7 @@ from vinroku import lookup_vehicle
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.7.0"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
@@ -468,6 +471,166 @@ def attach_vehicle_context(
     return results
 
 
+def apply_learning_to_part(
+    part,
+    vehicle_ref=None,
+    make=None,
+    model=None,
+    year=None,
+):
+    """
+    Добавляет к детали сведения из накопленной базы совместимости.
+
+    Исторические подтверждения не являются автоматической
+    гарантией совместимости с текущим автомобилем.
+    """
+    if not isinstance(part, dict):
+        return part
+
+    article = part.get("article")
+
+    if not article or not str(article).strip():
+        part["learning_evidence"] = {
+            "fits": 0,
+            "does_not_fit": 0,
+        }
+        part["learning_status"] = "no_article"
+        part["learning_message"] = (
+            "У детали нет артикула для поиска в базе обучения."
+        )
+        return part
+
+    try:
+        knowledge = get_part_knowledge(
+            str(article),
+            vehicle_ref=vehicle_ref,
+            make=make,
+            model=model,
+            year=year,
+        )
+
+        if not isinstance(knowledge, dict):
+            knowledge = {}
+
+        fits = int(knowledge.get("fits") or 0)
+        does_not_fit = int(
+            knowledge.get("does_not_fit") or 0
+        )
+
+        fits = max(fits, 0)
+        does_not_fit = max(does_not_fit, 0)
+
+        part["learning_evidence"] = {
+            "fits": fits,
+            "does_not_fit": does_not_fit,
+        }
+
+        if fits > 0 and does_not_fit > 0:
+            part["learning_status"] = "conflicting"
+            part["learning_message"] = (
+                "В базе есть противоречивые отзывы: "
+                "одни пользователи подтвердили совместимость, "
+                "другие сообщили, что деталь не подошла. "
+                "Нужна дополнительная проверка."
+            )
+
+        elif fits > 0:
+            part["learning_status"] = "previously_fits"
+            part["learning_message"] = (
+                "Есть предыдущие подтверждения, "
+                "что эта деталь подходила. "
+                "Это не гарантирует совместимость "
+                "с текущим автомобилем."
+            )
+
+        elif does_not_fit > 0:
+            part["learning_status"] = (
+                "previously_does_not_fit"
+            )
+            part["learning_message"] = (
+                "Есть предыдущие сообщения, "
+                "что эта деталь не подошла. "
+                "Перед выбором требуется проверка."
+            )
+
+        else:
+            part["learning_status"] = "no_data"
+            part["learning_message"] = (
+                "Подтверждённых сведений о совместимости "
+                "в базе обучения пока нет."
+            )
+
+    except Exception:
+        part["learning_evidence"] = {
+            "fits": 0,
+            "does_not_fit": 0,
+        }
+        part["learning_status"] = "unavailable"
+        part["learning_message"] = (
+            "Не удалось получить сведения из базы обучения. "
+            "Проверьте совместимость отдельно."
+        )
+
+    return part
+
+
+def apply_learning_knowledge(
+    results,
+    vehicle_ref=None,
+    make=None,
+    model=None,
+    year=None,
+):
+    """
+    Обогащает обучающими сведениями основную позицию
+    и каждый аналог.
+
+    Не удаляет результаты и не меняет их сортировку.
+    """
+    output = []
+
+    for original in results:
+        if not isinstance(original, dict):
+            continue
+
+        item = dict(original)
+
+        apply_learning_to_part(
+            item,
+            vehicle_ref=vehicle_ref,
+            make=make,
+            model=model,
+            year=year,
+        )
+
+        analogs = item.get("analogs") or []
+
+        if isinstance(analogs, list):
+            enriched_analogs = []
+
+            for original_analog in analogs:
+                if not isinstance(original_analog, dict):
+                    continue
+
+                analog = dict(original_analog)
+
+                apply_learning_to_part(
+                    analog,
+                    vehicle_ref=vehicle_ref,
+                    make=make,
+                    model=model,
+                    year=year,
+                )
+
+                enriched_analogs.append(analog)
+
+            item["analogs"] = enriched_analogs
+
+        output.append(item)
+
+    return output
+
+
 def search_single_item(
     query,
     query_type,
@@ -592,6 +755,7 @@ def health():
         "result_storage": "enabled",
         "part_selection": "enabled",
         "compatibility_feedback": "enabled",
+        "learning": "enabled",
     }
 
 
@@ -629,6 +793,15 @@ def search(req: SearchRequest):
         req.sort_by,
     )
 
+    # Добавляем обучающие сведения к основной позиции и аналогам.
+    results = apply_learning_knowledge(
+        results,
+        vehicle_ref=req.vehicle_ref,
+        make=req.make,
+        model=req.model,
+        year=req.year,
+    )
+
     search_id = save_search(
         req.query_type,
         query,
@@ -653,7 +826,8 @@ def search(req: SearchRequest):
             "Результаты получены от ROSSKO. "
             "Явно неподходящая сторона и тип детали "
             "исключены, если они указаны в описании. "
-            "Совместимость с автомобилем требует проверки."
+            "Сведения из базы обучения являются историческими "
+            "подтверждениями и не заменяют проверку совместимости."
         )
     else:
         notice = (
@@ -803,6 +977,15 @@ def bulk_search(req: BulkRequest):
         req.sort_by,
     )
 
+    # Обучение применяется также к пакетному поиску.
+    results = apply_learning_knowledge(
+        results,
+        vehicle_ref=req.vehicle_ref,
+        make=req.make,
+        model=req.model,
+        year=req.year,
+    )
+
     search_id = save_bulk_search(
         req.query_type,
         items,
@@ -838,7 +1021,8 @@ def bulk_search(req: BulkRequest):
         "Пакетный поиск выполнен через ROSSKO. "
         "Фильтрация стороны и типа детали выполнена "
         "по доступным описаниям. "
-        "Совместимость с автомобилем требует проверки."
+        "Обучающие сведения показывают предыдущие отзывы "
+        "и не заменяют проверку совместимости."
         if mode == "rossko"
         else
         "Демонстрационный режим: "
@@ -1013,7 +1197,9 @@ def submit_feedback(
 
     messages = {
         "fits": "Совместимость подтверждена пользователем.",
-        "does_not_fit": "Пользователь сообщил, что деталь не подошла.",
+        "does_not_fit": (
+            "Пользователь сообщил, что деталь не подошла."
+        ),
         "not_checked": "Деталь пока не проверена.",
     }
 
@@ -1310,6 +1496,31 @@ def identify_vehicle(req: VehicleRequest):
         "input_type": req.kind,
         "input": req.value.strip().upper(),
     }
+
+
+@app.get("/api/learning")
+def learning_status():
+    """
+    Статистика накопленной базы обучения
+    и последние примеры обратной связи.
+    """
+    try:
+        statistics = learning_stats()
+        examples = recent_learning_examples(20)
+
+        return {
+            "status": "ok",
+            "statistics": statistics,
+            "recent_examples": examples,
+        }
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Не удалось получить статистику базы обучения."
+            ),
+        )
 
 
 @app.get("/api/history")
