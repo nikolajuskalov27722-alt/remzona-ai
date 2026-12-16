@@ -38,6 +38,31 @@ function vehicleData() {
 }
 
 
+// Настройки поиска: бренды и сортировка
+function getSearchPreferences() {
+  const brandsInput = $("brands");
+
+  const brands = brandsInput
+    ? brandsInput.value
+        .split(/[,;\n]+/)
+        .map(item => item.trim())
+        .filter(Boolean)
+        .filter((item, index, array) =>
+          array.findIndex(
+            value => value.toLowerCase() === item.toLowerCase()
+          ) === index
+        )
+    : [];
+
+  const sortSelect = $("sortBy");
+
+  return {
+    brands,
+    sort_by: sortSelect ? sortSelect.value : "relevance"
+  };
+}
+
+
 // Переключение режимов поиска
 function setMode(mode) {
   if (!["single", "bulk"].includes(mode)) return;
@@ -98,7 +123,6 @@ async function identifyVehicle() {
       return;
     }
 
-    // Заполняем марку
     if (data.make) {
       const makeSelect = $("make");
       const normalizedMake = data.make.trim().toLowerCase();
@@ -109,7 +133,6 @@ async function identifyVehicle() {
           item.textContent.trim().toLowerCase() === normalizedMake
       );
 
-      // Добавляем марку, если её нет в списке
       if (!option) {
         option = document.createElement("option");
         option.value = data.make;
@@ -120,12 +143,10 @@ async function identifyVehicle() {
       makeSelect.value = option.value;
     }
 
-    // Заполняем модель
     if (data.model) {
       $("model").value = data.model;
     }
 
-    // Заполняем год
     if (data.year) {
       $("year").value = String(data.year);
     }
@@ -170,7 +191,8 @@ async function runSearch() {
         body: JSON.stringify({
           query_type,
           query,
-          ...vehicleData()
+          ...vehicleData(),
+          ...getSearchPreferences()
         })
       }
     );
@@ -223,7 +245,8 @@ async function runBulkSearch() {
         body: JSON.stringify({
           query_type: $("bulkKind").value,
           items,
-          ...vehicleData()
+          ...vehicleData(),
+          ...getSearchPreferences()
         })
       }
     );
@@ -307,6 +330,25 @@ function renderResults(data) {
       `${item.fitment || "Совместимость не подтверждена"}`;
 
     card.append(title, meta, tag);
+
+    if (Array.isArray(item.analogs) && item.analogs.length) {
+      const analogs = document.createElement("div");
+      analogs.className = "meta";
+
+      analogs.textContent =
+        "Аналоги: " +
+        item.analogs.map(analog => {
+          if (typeof analog === "string") return analog;
+
+          const brand = analog.brand || "";
+          const article = analog.article || "";
+
+          return [brand, article].filter(Boolean).join(" ");
+        }).join(", ");
+
+      card.appendChild(analogs);
+    }
+
     out.appendChild(card);
   });
 }
