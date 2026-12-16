@@ -2,6 +2,7 @@
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from typing import Literal
+import re
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
@@ -28,7 +29,7 @@ STATIC_DIR = BASE_DIR / "static"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
-    version="0.4.1",
+    version="0.4.2",
 )
 
 app.mount(
@@ -108,16 +109,9 @@ def parse_sort_number(value):
 
 
 def get_delivery_sort_value(item):
-    """
-    Используем только числовые значения срока.
-    Текстовые описания не преобразуем в дни
-    без подтверждения формата.
-    """
     values = []
 
-    stocks = item.get("stocks") or []
-
-    for stock in stocks:
+    for stock in item.get("stocks") or []:
         if not isinstance(stock, dict):
             continue
 
@@ -131,10 +125,193 @@ def get_delivery_sort_value(item):
     return min(values) if values else None
 
 
+def normalize_text(value):
+    if value is None:
+        return ""
+
+    return str(value).casefold().replace("ё", "е")
+
+
+def detect_side(text):
+    """
+    Определяет сторону установки по явным обозначениям.
+    Не пытается угадывать сторону, если данных недостаточно.
+    """
+    text = normalize_text(text)
+
+    front = bool(re.search(
+        r"передн|перед\b|спереди|front",
+        text,
+    ))
+
+    rear = bool(re.search(
+        r"задн|сзади|зад\b|rear",
+        text,
+    ))
+
+    if front and rear:
+        return "mixed"
+
+    if front:
+        return "front"
+
+    if rear:
+        return "rear"
+
+    return "unknown"
+
+
+def detect_brake_type(text):
+    text = normalize_text(text)
+
+    disc = bool(re.search(
+        r"диск|дисков|disc",
+        text,
+    ))
+
+    drum = bool(re.search(
+        r"барабан|drum",
+        text,
+    ))
+
+    if disc and drum:
+        return "mixed"
+
+    if disc:
+        return "disc"
+
+    if drum:
+        return "drum"
+
+    return "unknown"
+
+
+def get_result_text(item):
+    """
+    Собирает описание детали и складских позиций.
+    """
+    values = [
+        item.get("name"),
+        item.get("article"),
+        item.get("brand"),
+    ]
+
+    for stock in item.get("stocks") or []:
+        if not isinstance(stock, dict):
+            continue
+
+        values.extend([
+            stock.get("description"),
+            stock.get("extra"),
+        ])
+
+    for analog in item.get("analogs") or []:
+        if not isinstance(analog, dict):
+            continue
+
+        values.extend([
+            analog.get("name"),
+            analog.get("article"),
+            analog.get("brand"),
+        ])
+
+    return " ".join(
+        str(value)
+        for value in values
+        if value is not None
+    )
+
+
+def apply_part_intent(results, query):
+    """
+    Убирает только явно противоположные варианты.
+    Неизвестные и неоднозначные позиции сохраняет,
+    но отмечает как требующие проверки.
+    """
+    requested_side = detect_side(query)
+    requested_brake_type = detect_brake_type(query)
+
+    output = []
+
+    for original in results:
+        item = dict(original)
+        result_text = get_result_text(item)
+
+        found_side = detect_side(result_text)
+        found_brake_type = detect_brake_type(result_text)
+
+        # Исключаем только однозначно противоположную сторону.
+        if (
+            requested_side == "rear"
+            and found_side == "front"
+        ):
+            continue
+
+        if (
+            requested_side == "front"
+            and found_side == "rear"
+        ):
+            continue
+
+        # Исключаем противоположный тип колодок,
+        # только если он определён однозначно.
+        if (
+            requested_brake_type == "disc"
+            and found_brake_type == "drum"
+        ):
+            continue
+
+        if (
+            requested_brake_type == "drum"
+            and found_brake_type == "disc"
+        ):
+            continue
+
+        if requested_side == "unknown":
+            side_match = "not_requested"
+        elif found_side == requested_side:
+            side_match = "matched"
+        elif found_side == "unknown":
+            side_match = "unknown"
+        else:
+            side_match = "ambiguous"
+
+        if requested_brake_type == "unknown":
+            type_match = "not_requested"
+        elif found_brake_type == requested_brake_type:
+            type_match = "matched"
+        elif found_brake_type == "unknown":
+            type_match = "unknown"
+        else:
+            type_match = "ambiguous"
+
+        item["side_match"] = side_match
+        item["brake_type_match"] = type_match
+
+        if (
+            side_match == "matched"
+            and type_match in ("matched", "not_requested")
+        ):
+            item["search_relevance"] = "high"
+        elif (
+            side_match in ("matched", "not_requested")
+            and type_match in ("matched", "not_requested")
+        ):
+            item["search_relevance"] = "normal"
+        else:
+            item["search_relevance"] = "requires_check"
+
+        # Это не подтверждение применимости к автомобилю.
+        item["fitment_verified"] = False
+
+        output.append(item)
+
+    return output
+
+
 def apply_preferences(results, brands=None, sort_by="relevance"):
     """
-    Фильтрация и сортировка результатов ROSSKO.
-    Пустой список брендов означает поиск по всем брендам.
+    Фильтрация брендов и сортировка.
     """
     output = list(results)
 
@@ -190,7 +367,46 @@ def apply_preferences(results, brands=None, sort_by="relevance"):
             )
         )
 
+    elif sort_by == "relevance":
+        priority = {
+            "high": 0,
+            "normal": 1,
+            "requires_check": 2,
+        }
+
+        output.sort(
+            key=lambda item: priority.get(
+                item.get("search_relevance"),
+                1,
+            )
+        )
+
     return output
+
+
+def attach_vehicle_context(
+    results,
+    make=None,
+    model=None,
+    year=None,
+):
+    """
+    Сохраняет известный контекст автомобиля в результатах.
+    Не объявляет совместимость подтверждённой.
+    """
+    for item in results:
+        item["vehicle_context"] = {
+            "make": make,
+            "model": model,
+            "year": year,
+        }
+
+        item["fitment_verified"] = False
+        item["fitment"] = (
+            "Совместимость с автомобилем требует проверки"
+        )
+
+    return results
 
 
 def search_single_item(
@@ -203,16 +419,32 @@ def search_single_item(
     client = get_rossko_client()
 
     if client is None:
-        return demo_search(
+        results = demo_search(
             query_type,
             query,
             make,
             model,
             year,
-        ), "demo"
+        )
+
+        return results, "demo"
 
     try:
-        return client.search(query), "rossko"
+        results = client.search(query)
+
+        results = apply_part_intent(
+            results,
+            query,
+        )
+
+        results = attach_vehicle_context(
+            results,
+            make,
+            model,
+            year,
+        )
+
+        return results, "rossko"
 
     except ValueError as error:
         raise HTTPException(
@@ -252,7 +484,7 @@ def health():
 
     return {
         "status": "ok",
-        "version": "0.4.1",
+        "version": "0.4.2",
         "mode": "configured" if configured else "demo",
         "rossko_configured": configured,
         "live_supplier_search": "not_verified",
@@ -301,14 +533,18 @@ def search(req: SearchRequest):
         len(results),
     )
 
-    notice = (
-        "Результаты получены от ROSSKO. "
-        "Совместимость с автомобилем требует проверки."
-        if mode == "rossko"
-        else
-        "Демонстрационные данные. "
-        "Цена, наличие и совместимость не подтверждены."
-    )
+    if mode == "rossko":
+        notice = (
+            "Результаты получены от ROSSKO. "
+            "Явно неподходящая сторона и тип детали "
+            "исключены, если они указаны в описании. "
+            "Совместимость с автомобилем требует проверки."
+        )
+    else:
+        notice = (
+            "Демонстрационные данные. "
+            "Цена, наличие и совместимость не подтверждены."
+        )
 
     return {
         "mode": mode,
@@ -353,6 +589,7 @@ def bulk_search(req: BulkRequest):
             req.model,
             req.year,
         )
+
         successful_queries = len(items)
         mode = "demo"
 
@@ -361,17 +598,31 @@ def bulk_search(req: BulkRequest):
             try:
                 item_results = client.search(item)
 
+                # Фильтруем каждую деталь отдельно,
+                # до объединения общей выдачи.
+                item_results = apply_part_intent(
+                    item_results,
+                    item,
+                )
+
+                item_results = attach_vehicle_context(
+                    item_results,
+                    req.make,
+                    req.model,
+                    req.year,
+                )
+
                 if item_results:
                     successful_queries += 1
 
                     for result in item_results:
-                        result.setdefault("searched_for", item)
+                        result["searched_for"] = item
 
                     results.extend(item_results)
 
                 else:
                     results.append({
-                        "name": "Результаты не найдены",
+                        "name": "Подходящие результаты не найдены",
                         "article": None,
                         "brand": None,
                         "price": None,
@@ -381,7 +632,9 @@ def bulk_search(req: BulkRequest):
                         "analogs": [],
                         "fitment": "Не подтверждена",
                         "fitment_verified": False,
-                        "status": "Нет результатов ROSSKO",
+                        "status": (
+                            "Нет результатов после фильтрации"
+                        ),
                         "searched_for": item,
                     })
 
@@ -445,7 +698,9 @@ def bulk_search(req: BulkRequest):
 
     notice = (
         "Пакетный поиск выполнен через ROSSKO. "
-        "Совместимость деталей требует проверки."
+        "Фильтрация стороны и типа детали выполнена "
+        "по доступным описаниям. "
+        "Совместимость с автомобилем требует проверки."
         if mode == "rossko"
         else
         "Демонстрационный режим: "
