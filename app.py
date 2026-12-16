@@ -14,7 +14,11 @@ from database import (
     recent_searches,
 )
 from search import demo_search, demo_bulk_search
-from rossko import RosskoClient, RosskoNotConfigured
+from rossko import (
+    RosskoClient,
+    RosskoNotConfigured,
+    RosskoAPIError,
+)
 from vinroku import lookup_vehicle
 
 
@@ -23,7 +27,7 @@ STATIC_DIR = BASE_DIR / "static"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
-    version="0.2.0",
+    version="0.3.0",
 )
 
 app.mount(
@@ -61,6 +65,48 @@ class VehicleRequest(BaseModel):
     value: str = Field(min_length=5, max_length=120)
 
 
+def get_rossko_client():
+    try:
+        return RosskoClient.from_env()
+    except RosskoNotConfigured:
+        return None
+
+
+def search_single_item(query, query_type, make=None, model=None, year=None):
+    client = get_rossko_client()
+
+    if client is None:
+        return demo_search(
+            query_type,
+            query,
+            make,
+            model,
+            year,
+        ), "demo"
+
+    try:
+        results = client.search(query)
+        return results, "rossko"
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        )
+
+    except RosskoAPIError as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Ошибка ROSSKO: {error}",
+        )
+
+    except Exception:
+        raise HTTPException(
+            status_code=502,
+            detail="Не удалось выполнить запрос к ROSSKO.",
+        )
+
+
 @app.get("/", response_class=HTMLResponse)
 def home():
     index_file = STATIC_DIR / "index.html"
@@ -76,18 +122,14 @@ def home():
 
 @app.get("/api/health")
 def health():
-    try:
-        RosskoClient.from_env()
-        rossko_configured = True
-    except RosskoNotConfigured:
-        rossko_configured = False
+    client = get_rossko_client()
 
     return {
         "status": "ok",
-        "version": "0.2.0",
-        "mode": "demo",
-        "rossko_configured": rossko_configured,
-        "live_supplier_search": False,
+        "version": "0.3.0",
+        "mode": "rossko" if client else "demo",
+        "rossko_configured": client is not None,
+        "live_supplier_search": client is not None,
         "vin_decoder": "vinroku",
     }
 
@@ -102,13 +144,23 @@ def search(req: SearchRequest):
             detail="Введите минимум два символа.",
         )
 
-    results = demo_search(
-        req.query_type,
-        query,
-        req.make,
-        req.model,
-        req.year,
-    )
+    if req.query_type in ("oem", "name"):
+        results, mode = search_single_item(
+            query,
+            req.query_type,
+            req.make,
+            req.model,
+            req.year,
+        )
+    else:
+        results = demo_search(
+            req.query_type,
+            query,
+            req.make,
+            req.model,
+            req.year,
+        )
+        mode = "demo"
 
     save_search(
         req.query_type,
@@ -117,12 +169,21 @@ def search(req: SearchRequest):
         len(results),
     )
 
+    if mode == "rossko":
+        notice = (
+            "Результаты получены от ROSSKO. "
+            "Совместимость с автомобилем требует проверки."
+        )
+    else:
+        notice = (
+            "Демонстрационные данные. "
+            "Это не подтверждение цены, наличия "
+            "или совместимости."
+        )
+
     return {
-        "mode": "demo",
-        "notice": (
-            "Демонстрационные данные. Это не ответ ROSSKO "
-            "и не подтверждение цены, наличия или совместимости."
-        ),
+        "mode": mode,
+        "notice": notice,
         "results": results,
     }
 
@@ -147,13 +208,59 @@ def bulk_search(req: BulkRequest):
             detail="Максимум 50 позиций за один запрос.",
         )
 
-    results = demo_bulk_search(
-        items,
-        req.query_type,
-        req.make,
-        req.model,
-        req.year,
-    )
+    client = get_rossko_client()
+
+    if client is None:
+        results = demo_bulk_search(
+            items,
+            req.query_type,
+            req.make,
+            req.model,
+            req.year,
+        )
+        mode = "demo"
+
+    else:
+        results = []
+
+        for item in items:
+            try:
+                item_results = client.search(item)
+
+                if item_results:
+                    results.extend(item_results)
+                else:
+                    results.append({
+                        "name": "Результаты не найдены",
+                        "article": None,
+                        "brand": None,
+                        "price": None,
+                        "availability": "Не найдено",
+                        "analogs": [],
+                        "fitment": "Не подтверждена",
+                        "status": "Нет результатов ROSSKO",
+                        "searched_for": item,
+                    })
+
+            except ValueError as error:
+                raise HTTPException(
+                    status_code=422,
+                    detail=str(error),
+                )
+
+            except RosskoAPIError as error:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Ошибка ROSSKO для позиции «{item}»: {error}",
+                )
+
+            except Exception:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Ошибка обработки позиции «{item}».",
+                )
+
+        mode = "rossko"
 
     save_bulk_search(
         req.query_type,
@@ -162,12 +269,20 @@ def bulk_search(req: BulkRequest):
         len(results),
     )
 
+    if mode == "rossko":
+        notice = (
+            "Пакетный поиск выполнен через ROSSKO. "
+            "Совместимость деталей требует проверки."
+        )
+    else:
+        notice = (
+            "Демонстрационный режим: "
+            "реальные каталоги поставщиков не использованы."
+        )
+
     return {
-        "mode": "demo",
-        "notice": (
-            "Демонстрационный режим: реальные каталоги "
-            "поставщиков пока не подключены."
-        ),
+        "mode": mode,
+        "notice": notice,
         "total": len(results),
         "results": results,
     }
@@ -257,21 +372,22 @@ def history():
 
 @app.get("/api/rossko-status")
 def rossko_status():
-    try:
-        RosskoClient.from_env()
+    client = get_rossko_client()
 
-        return {
-            "configured": True,
-            "live_enabled": False,
-            "message": (
-                "Ключ найден, но API-контракт ещё не подтверждён. "
-                "Живой поиск не включён."
-            ),
-        }
-
-    except RosskoNotConfigured as error:
+    if client is None:
         return {
             "configured": False,
             "live_enabled": False,
-            "message": str(error),
+            "message": (
+                "Не заданы ROSSKO_KEY1 и ROSSKO_KEY2."
+            ),
         }
+
+    return {
+        "configured": True,
+        "live_enabled": True,
+        "message": (
+            "Ключи ROSSKO найдены. "
+            "Проверка реального поиска ещё требуется."
+        ),
+    }
