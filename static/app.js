@@ -38,7 +38,7 @@ function vehicleData() {
 }
 
 
-// Настройки поиска: бренды и сортировка
+// Настройки поиска
 function getSearchPreferences() {
   const brandsInput = $("brands");
 
@@ -72,21 +72,14 @@ function setMode(mode) {
   $("singleMode").hidden = mode !== "single";
   $("bulkMode").hidden = mode !== "bulk";
 
-  $("singleTab").classList.toggle(
-    "active",
-    mode === "single"
-  );
-
-  $("bulkTab").classList.toggle(
-    "active",
-    mode === "bulk"
-  );
+  $("singleTab").classList.toggle("active", mode === "single");
+  $("bulkTab").classList.toggle("active", mode === "bulk");
 
   $("results").replaceChildren();
 }
 
 
-// Автоматическое определение автомобиля по VIN или FRAME
+// Определение автомобиля
 async function identifyVehicle() {
   const value = $("vehicleValue").value.trim();
   const kind = $("vehicleKind").value;
@@ -110,10 +103,7 @@ async function identifyVehicle() {
         headers: {
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({
-          kind,
-          value
-        })
+        body: JSON.stringify({ kind, value })
       }
     );
 
@@ -143,13 +133,8 @@ async function identifyVehicle() {
       makeSelect.value = option.value;
     }
 
-    if (data.model) {
-      $("model").value = data.model;
-    }
-
-    if (data.year) {
-      $("year").value = String(data.year);
-    }
+    if (data.model) $("model").value = data.model;
+    if (data.year) $("year").value = String(data.year);
 
     out.textContent =
       (data.message || "Автомобиль определён.") +
@@ -165,7 +150,7 @@ async function identifyVehicle() {
 }
 
 
-// Одиночный поиск запчасти
+// Одиночный поиск
 async function runSearch() {
   const btn = $("searchBtn");
 
@@ -201,9 +186,7 @@ async function runSearch() {
     await loadHistory();
 
   } catch (error) {
-    showNotice(
-      error.message || "Не удалось выполнить поиск."
-    );
+    showNotice(error.message || "Не удалось выполнить поиск.");
 
   } finally {
     btn.disabled = false;
@@ -255,9 +238,7 @@ async function runBulkSearch() {
     await loadHistory();
 
   } catch (error) {
-    showNotice(
-      error.message || "Не удалось обработать список."
-    );
+    showNotice(error.message || "Не удалось обработать список.");
 
   } finally {
     btn.disabled = false;
@@ -279,7 +260,222 @@ function showNotice(message) {
 }
 
 
-// Отображение результатов
+// Создание кнопки
+function createButton(text, className, onClick) {
+  const button = document.createElement("button");
+
+  button.type = "button";
+  button.textContent = text;
+  button.className = className;
+  button.addEventListener("click", onClick);
+
+  return button;
+}
+
+
+// Сохранение выбранной детали или аналога
+async function selectPart(resultId, part, status) {
+  if (!resultId) {
+    status.textContent =
+      "Не найден ID результата. Повторите поиск.";
+    return;
+  }
+
+  if (!part.article) {
+    status.textContent =
+      "У этой позиции отсутствует артикул.";
+    return;
+  }
+
+  const buttons = status.parentElement.querySelectorAll("button");
+  buttons.forEach(button => button.disabled = true);
+
+  status.textContent = "Сохраняем выбор…";
+
+  try {
+    await requestJson(
+      `/api/results/${resultId}/select`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          article: String(part.article),
+          brand: part.brand || null
+        })
+      }
+    );
+
+    status.textContent = "Выбор сохранён.";
+
+  } catch (error) {
+    status.textContent =
+      error.message || "Не удалось сохранить выбор.";
+
+  } finally {
+    buttons.forEach(button => button.disabled = false);
+  }
+}
+
+
+// Сохранение обратной связи о совместимости
+async function sendFeedback(resultId, part, feedback, status) {
+  if (!resultId) {
+    status.textContent =
+      "Не найден ID результата. Повторите поиск.";
+    return;
+  }
+
+  if (!part.article) {
+    status.textContent =
+      "У этой позиции отсутствует артикул.";
+    return;
+  }
+
+  const buttons = status.parentElement.querySelectorAll("button");
+  buttons.forEach(button => button.disabled = true);
+
+  status.textContent = "Сохраняем оценку…";
+
+  try {
+    await requestJson(
+      `/api/results/${resultId}/feedback`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          feedback,
+          article: String(part.article),
+          brand: part.brand || null
+        })
+      }
+    );
+
+    const labels = {
+      fits: "Подтверждено: подошло.",
+      does_not_fit: "Отмечено: не подошло.",
+      not_checked: "Отмечено: ещё не проверено."
+    };
+
+    status.textContent = labels[feedback];
+
+    await loadHistory();
+
+  } catch (error) {
+    status.textContent =
+      error.message || "Не удалось сохранить оценку.";
+
+  } finally {
+    buttons.forEach(button => button.disabled = false);
+  }
+}
+
+
+// Блок выбора и проверки одной позиции
+function createPartActions(resultId, part) {
+  const box = document.createElement("div");
+  box.className = "part-actions";
+
+  const selectButton = createButton(
+    "Выбрать",
+    "action-btn",
+    () => selectPart(resultId, part, status)
+  );
+
+  const feedbackTitle = document.createElement("div");
+  feedbackTitle.className = "meta";
+  feedbackTitle.textContent = "Проверка совместимости:";
+
+  const feedbackButtons = document.createElement("div");
+  feedbackButtons.className = "feedback-buttons";
+
+  const status = document.createElement("div");
+  status.className = "meta feedback-status";
+  status.textContent = "Совместимость не подтверждена.";
+
+  const feedbackOptions = [
+    {
+      label: "Подошло",
+      value: "fits"
+    },
+    {
+      label: "Не подошло",
+      value: "does_not_fit"
+    },
+    {
+      label: "Не проверено",
+      value: "not_checked"
+    }
+  ];
+
+  feedbackOptions.forEach(option => {
+    const button = createButton(
+      option.label,
+      "action-btn",
+      () => sendFeedback(
+        resultId,
+        part,
+        option.value,
+        status
+      )
+    );
+
+    feedbackButtons.appendChild(button);
+  });
+
+  box.append(
+    selectButton,
+    feedbackTitle,
+    feedbackButtons,
+    status
+  );
+
+  return box;
+}
+
+
+// Отображение одной детали
+function renderPart(parent, resultId, part, label) {
+  if (typeof part === "string") {
+    part = {
+      article: part,
+      brand: null,
+      name: part
+    };
+  }
+
+  const section = document.createElement("div");
+  section.className = "analog-item";
+
+  const heading = document.createElement("strong");
+  heading.textContent = label;
+
+  const details = document.createElement("div");
+  details.className = "meta";
+
+  details.textContent =
+    `Название: ${part.name || "—"} · ` +
+    `Артикул: ${part.article || "—"} · ` +
+    `Производитель: ${part.brand || "—"} · ` +
+    `Цена: ${part.price ?? "не предоставляется"} · ` +
+    `Наличие: ${part.availability || "не проверено"}`;
+
+  section.append(heading, details);
+
+  if (part.article) {
+    section.appendChild(
+      createPartActions(resultId, part)
+    );
+  }
+
+  parent.appendChild(section);
+}
+
+
+// Отображение результатов поиска
 function renderResults(data) {
   const out = $("results");
   out.replaceChildren();
@@ -297,8 +493,7 @@ function renderResults(data) {
   if (!results.length) {
     const empty = document.createElement("div");
     empty.className = "notice";
-    empty.textContent =
-      "По этому запросу результатов нет.";
+    empty.textContent = "По этому запросу результатов нет.";
 
     out.appendChild(empty);
     return;
@@ -331,22 +526,38 @@ function renderResults(data) {
 
     card.append(title, meta, tag);
 
+    // Оригинальная деталь
+    if (item.article) {
+      renderPart(
+        card,
+        item.result_id,
+        item,
+        "Оригинальная / найденная позиция"
+      );
+    }
+
+    // Аналоги
     if (Array.isArray(item.analogs) && item.analogs.length) {
-      const analogs = document.createElement("div");
-      analogs.className = "meta";
+      const analogTitle = document.createElement("h4");
+      analogTitle.textContent = "Аналоги";
 
-      analogs.textContent =
-        "Аналоги: " +
-        item.analogs.map(analog => {
-          if (typeof analog === "string") return analog;
+      card.appendChild(analogTitle);
 
-          const brand = analog.brand || "";
-          const article = analog.article || "";
+      item.analogs.forEach((analog, analogIndex) => {
+        renderPart(
+          card,
+          item.result_id,
+          analog,
+          `Аналог №${analogIndex + 1}`
+        );
+      });
 
-          return [brand, article].filter(Boolean).join(" ");
-        }).join(", ");
+    } else {
+      const emptyAnalogs = document.createElement("div");
+      emptyAnalogs.className = "meta";
+      emptyAnalogs.textContent = "Аналоги не найдены.";
 
-      card.appendChild(analogs);
+      card.appendChild(emptyAnalogs);
     }
 
     out.appendChild(card);
@@ -411,18 +622,19 @@ function updateBulkCount() {
 }
 
 
-// Инициализация приложения
+// Инициализация
 function initApp() {
   $("bulkItems").addEventListener(
     "input",
     updateBulkCount
   );
 
+  updateBulkCount();
   loadHistory();
 }
 
 
-// Запуск после загрузки страницы
+// Запуск приложения
 if (document.readyState === "loading") {
   document.addEventListener(
     "DOMContentLoaded",
