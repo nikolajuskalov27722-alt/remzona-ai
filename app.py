@@ -8,6 +8,7 @@ import json
 import hmac
 import urllib.request
 import urllib.error
+import urllib.parse
 
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import HTMLResponse
@@ -1836,6 +1837,153 @@ def solocatalog_test(
             "search_remaining": error.headers.get(
                 "X-Search-Remaining"
             ),
+        }
+
+    except urllib.error.URLError:
+        return {
+            "status": "connection_error",
+            "message": "Не удалось подключиться к SoloCatalog.",
+        }
+
+    except Exception as error:
+        return {
+            "status": "error",
+            "message": (
+                "Ошибка обработки ответа: "
+                + type(error).__name__
+            ),
+        }
+
+
+@app.post("/api/solocatalog-figures-test")
+def solocatalog_figures_test(
+    x_diagnostic_token: str | None = Header(
+        default=None,
+        alias="X-Diagnostic-Token",
+    ),
+):
+    """
+    Тест получения схем деталей Toyota из SoloCatalog по VIN.
+
+    Использует существующие переменные окружения:
+    SOLOCATALOG_API_KEY
+    SOLOCATALOG_DIAGNOSTIC_TOKEN
+
+    API-ключ и диагностический токен не возвращаются
+    в ответе и не записываются в журналы.
+    """
+
+    expected_token = os.getenv(
+        "SOLOCATALOG_DIAGNOSTIC_TOKEN"
+    )
+    api_key = os.getenv("SOLOCATALOG_API_KEY")
+
+    if not expected_token:
+        raise HTTPException(
+            status_code=503,
+            detail="Диагностический токен не настроен в Render.",
+        )
+
+    if (
+        not x_diagnostic_token
+        or not hmac.compare_digest(
+            x_diagnostic_token,
+            expected_token,
+        )
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Доступ запрещён.",
+        )
+
+    if not api_key:
+        return {
+            "status": "not_configured",
+            "message": "SOLOCATALOG_API_KEY не найден.",
+        }
+
+    vin = "5TDYK3DC8DS290235"
+    region = "US"
+    group_code = "622430"
+
+    base_url = (
+        "https://solocatalog.com/api/v1/catalogue/epc/"
+        f"{region}/{group_code}/figures"
+    )
+
+    query = urllib.parse.urlencode({
+        "vin": vin,
+    })
+
+    url = f"{base_url}?{query}"
+
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            "X-Catalog-Lang": "ru",
+        },
+        method="GET",
+    )
+
+    try:
+        with urllib.request.urlopen(
+            request,
+            timeout=30,
+        ) as response:
+            raw = response.read().decode(
+                "utf-8",
+                errors="replace",
+            )
+
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError:
+                data = {
+                    "raw_response": raw,
+                }
+
+            return {
+                "status": "ok",
+                "http_status": response.status,
+                "vin": vin,
+                "manufacturer": "Toyota",
+                "catalogueRegion": region,
+                "catalogueGroupCode": group_code,
+                "search_remaining": response.headers.get(
+                    "X-Search-Remaining"
+                ),
+                "search_charged": response.headers.get(
+                    "X-Search-Charged"
+                ),
+                "data": data,
+            }
+
+    except urllib.error.HTTPError as error:
+        raw = error.read().decode(
+            "utf-8",
+            errors="replace",
+        )
+
+        try:
+            error_data = json.loads(raw)
+        except json.JSONDecodeError:
+            error_data = {
+                "raw_response": raw,
+            }
+
+        return {
+            "status": "api_error",
+            "http_status": error.code,
+            "vin": vin,
+            "search_remaining": error.headers.get(
+                "X-Search-Remaining"
+            ),
+            "search_charged": error.headers.get(
+                "X-Search-Charged"
+            ),
+            "data": error_data,
         }
 
     except urllib.error.URLError:
