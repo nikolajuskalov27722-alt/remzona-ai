@@ -1,9 +1,15 @@
+
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 import re
+import os
+import json
+import hmac
+import urllib.request
+import urllib.error
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -37,7 +43,7 @@ from vinroku import decode_vehicle
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-APP_VERSION = "0.8.2"
+APP_VERSION = "0.8.3"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
@@ -749,6 +755,9 @@ def health():
         "part_selection": "enabled",
         "compatibility_feedback": "enabled",
         "learning": "enabled",
+        "solocatalog_configured": bool(
+            os.getenv("SOLOCATALOG_API_KEY")
+        ),
     }
 
 
@@ -1735,4 +1744,111 @@ def rossko_status():
     }
 
 
+@app.post("/api/solocatalog-test")
+def solocatalog_test(
+    x_diagnostic_token: str | None = Header(
+        default=None,
+        alias="X-Diagnostic-Token",
+    ),
+):
+    expected_token = os.getenv(
+        "SOLOCATALOG_DIAGNOSTIC_TOKEN"
+    )
+    api_key = os.getenv("SOLOCATALOG_API_KEY")
 
+    if not expected_token:
+        raise HTTPException(
+            status_code=503,
+            detail="Диагностический токен не настроен в Render.",
+        )
+
+    if (
+        not x_diagnostic_token
+        or not hmac.compare_digest(
+            x_diagnostic_token,
+            expected_token,
+        )
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Доступ запрещён.",
+        )
+
+    if not api_key:
+        return {
+            "status": "not_configured",
+            "message": "SOLOCATALOG_API_KEY не найден.",
+        }
+
+    payload = json.dumps({
+        "vin": "5TDYK3DC8DS290235",
+        "lang": "ru",
+    }).encode("utf-8")
+
+    request = urllib.request.Request(
+        "https://solocatalog.com/api/v1/vin/decode",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(
+            request,
+            timeout=30,
+        ) as response:
+            raw = response.read().decode("utf-8")
+            data = json.loads(raw)
+
+            if not isinstance(data, dict):
+                raise ValueError("Некорректный формат ответа API.")
+
+            return {
+                "status": "ok",
+                "http_status": response.status,
+                "vin": data.get("vin"),
+                "manufacturer": data.get("manufacturer"),
+                "model": data.get("model"),
+                "catalogueRegion": data.get("catalogueRegion"),
+                "catalogueGroupCode": data.get("catalogueGroupCode"),
+                "productionDate": data.get("productionDate"),
+                "engine": data.get("engine"),
+                "search_remaining": response.headers.get(
+                    "X-Search-Remaining"
+                ),
+                "search_charged": response.headers.get(
+                    "X-Search-Charged"
+                ),
+            }
+
+    except urllib.error.HTTPError as error:
+        return {
+            "status": "api_error",
+            "http_status": error.code,
+            "message": (
+                "SoloCatalog отклонил запрос. "
+                "Проверь ключ, лимит и доступность API."
+            ),
+            "search_remaining": error.headers.get(
+                "X-Search-Remaining"
+            ),
+        }
+
+    except urllib.error.URLError:
+        return {
+            "status": "connection_error",
+            "message": "Не удалось подключиться к SoloCatalog.",
+        }
+
+    except Exception as error:
+        return {
+            "status": "error",
+            "message": (
+                "Ошибка обработки ответа: "
+                + type(error).__name__
+            ),
+        }
