@@ -1,6 +1,7 @@
 
 import json
 import sqlite3
+import re
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -19,6 +20,20 @@ def now_utc():
     return datetime.now(timezone.utc).isoformat()
 
 
+def normalize_value(value):
+    """Нормализует значение для сопоставления."""
+    if value is None:
+        return ""
+    return re.sub(r"\s+", " ", str(value).strip()).casefold()
+
+
+def normalize_article(value):
+    """Убирает пробелы и разделители из артикула."""
+    if value is None:
+        return ""
+    return re.sub(r"[^a-zA-Z0-9]", "", str(value)).upper()
+
+
 def connect():
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
@@ -28,7 +43,7 @@ def connect():
 
 def init_db():
     with connect() as db:
-        # Старая история поиска — сохраняем без изменений.
+        # Старая история поиска.
         db.execute("""
             CREATE TABLE IF NOT EXISTS searches (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,7 +90,7 @@ def init_db():
             ON search_results(vehicle_ref)
         """)
 
-        # Аналоги, полученные в составе результата.
+        # Аналоги в составе результата.
         db.execute("""
             CREATE TABLE IF NOT EXISTS search_analogs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -112,8 +127,7 @@ def init_db():
             )
         """)
 
-        # Подтверждение фактической совместимости.
-        # Один результат может иметь несколько записей обратной связи.
+        # Исходные оценки пользователя.
         db.execute("""
             CREATE TABLE IF NOT EXISTS part_feedback (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -146,9 +160,58 @@ def init_db():
             ON part_feedback(article)
         """)
 
+        # НОВОЕ: обучающие примеры совместимости.
+        # Каждая подтверждённая оценка хранится отдельной записью.
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS compatibility_knowledge (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                search_result_id INTEGER NOT NULL,
+                vehicle_ref TEXT,
+                make TEXT,
+                model TEXT,
+                year TEXT,
+                query TEXT,
+                query_type TEXT,
+                article TEXT NOT NULL,
+                article_normalized TEXT NOT NULL,
+                brand TEXT,
+                part_name TEXT,
+                supplier TEXT,
+                feedback TEXT NOT NULL
+                    CHECK (
+                        feedback IN ('fits', 'does_not_fit')
+                    ),
+                note TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (search_result_id)
+                    REFERENCES search_results(id)
+                    ON DELETE CASCADE
+            )
+        """)
+
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_knowledge_vehicle
+            ON compatibility_knowledge(vehicle_ref)
+        """)
+
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_knowledge_article
+            ON compatibility_knowledge(article_normalized)
+        """)
+
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_knowledge_make_model
+            ON compatibility_knowledge(make, model, year)
+        """)
+
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_knowledge_feedback
+            ON compatibility_knowledge(feedback)
+        """)
+
 
 def save_search(query_type, query, make, result_count):
-    """Сохраняет одиночный запрос в старую историю."""
+    """Сохраняет одиночный запрос."""
     with connect() as db:
         cursor = db.execute(
             """
@@ -168,7 +231,7 @@ def save_search(query_type, query, make, result_count):
 
 
 def save_bulk_search(query_type, items, make, result_count):
-    """Сохраняет пакетный запрос в старую историю."""
+    """Сохраняет пакетный запрос."""
     clean_items = [
         str(item).strip()
         for item in items
@@ -199,7 +262,7 @@ def save_bulk_search(query_type, items, make, result_count):
 
 
 def recent_searches(limit=30):
-    """Возвращает последние запросы из старой истории."""
+    """Возвращает последние поисковые запросы."""
     limit = max(1, min(int(limit), 100))
 
     with connect() as db:
@@ -227,12 +290,7 @@ def save_search_result(
     year=None,
     supplier="ROSSKO",
 ):
-    """
-    Сохраняет полный результат подбора и его аналоги.
-
-    result должен быть словарём с данными найденной детали.
-    Возвращает ID сохранённого результата.
-    """
+    """Сохраняет результат поиска и его аналоги."""
     if not isinstance(result, dict):
         raise ValueError("Результат поиска должен быть словарём.")
 
@@ -253,16 +311,9 @@ def save_search_result(
         cursor = db.execute(
             """
             INSERT INTO search_results (
-                search_id,
-                created_at,
-                query,
-                query_type,
-                vehicle_ref,
-                make,
-                model,
-                year,
-                supplier,
-                result_json
+                search_id, created_at, query, query_type,
+                vehicle_ref, make, model, year,
+                supplier, result_json
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
@@ -289,12 +340,8 @@ def save_search_result(
             db.execute(
                 """
                 INSERT INTO search_analogs (
-                    search_result_id,
-                    article,
-                    brand,
-                    name,
-                    analog_json,
-                    created_at
+                    search_result_id, article, brand,
+                    name, analog_json, created_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
@@ -317,7 +364,7 @@ def save_search_result(
 
 
 def get_search_result(result_id):
-    """Возвращает сохранённый результат по его ID."""
+    """Возвращает сохранённый результат по ID."""
     with connect() as db:
         row = db.execute(
             """
@@ -341,10 +388,7 @@ def get_search_result(result_id):
     return item
 
 
-def save_selected_part(
-    search_result_id,
-    part,
-):
+def save_selected_part(search_result_id, part):
     """Сохраняет выбранную пользователем деталь."""
     if not isinstance(part, dict):
         raise ValueError("Данные выбранной детали должны быть словарём.")
@@ -360,12 +404,8 @@ def save_selected_part(
         cursor = db.execute(
             """
             INSERT INTO selected_parts (
-                search_result_id,
-                article,
-                brand,
-                name,
-                part_json,
-                created_at
+                search_result_id, article, brand,
+                name, part_json, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?)
             """,
@@ -382,6 +422,44 @@ def save_selected_part(
         return cursor.lastrowid
 
 
+def _find_part_in_result(result, article=None, brand=None):
+    """Находит основную деталь или аналог внутри результата."""
+    if not isinstance(result, dict):
+        return {}
+
+    candidates = [result]
+
+    analogs = result.get("analogs") or []
+    if isinstance(analogs, list):
+        candidates.extend(
+            item for item in analogs
+            if isinstance(item, dict)
+        )
+
+    target_article = normalize_article(article)
+    target_brand = normalize_value(brand)
+
+    if target_article:
+        for item in candidates:
+            item_article = normalize_article(item.get("article"))
+            item_brand = normalize_value(item.get("brand"))
+
+            if item_article != target_article:
+                continue
+
+            if target_brand and item_brand != target_brand:
+                continue
+
+            return item
+
+    if target_brand:
+        for item in candidates:
+            if normalize_value(item.get("brand")) == target_brand:
+                return item
+
+    return candidates[0] if candidates else {}
+
+
 def save_feedback(
     search_result_id,
     feedback,
@@ -390,46 +468,129 @@ def save_feedback(
     note=None,
 ):
     """
-    Сохраняет обратную связь по совместимости.
+    Сохраняет оценку пользователя.
 
-    Допустимые значения:
     fits         — подошло;
     does_not_fit — не подошло;
     not_checked  — ещё не проверено.
+
+    Подтверждённые оценки дополнительно попадают
+    в базу обучающих примеров.
     """
     if feedback not in FEEDBACK_VALUES:
-        raise ValueError(
-            "Недопустимый статус совместимости."
-        )
+        raise ValueError("Недопустимый статус совместимости.")
 
     with connect() as db:
+        result_row = db.execute(
+            """
+            SELECT *
+            FROM search_results
+            WHERE id = ?
+            """,
+            (int(search_result_id),),
+        ).fetchone()
+
+        if result_row is None:
+            raise ValueError("Результат поиска не найден.")
+
+        result_row = dict(result_row)
+
+        try:
+            result_data = json.loads(result_row["result_json"])
+        except (TypeError, json.JSONDecodeError):
+            result_data = {}
+
+        part = _find_part_in_result(
+            result_data,
+            article=article,
+            brand=brand,
+        )
+
+        actual_article = (
+            article
+            or part.get("article")
+            or part.get("sku")
+        )
+        actual_brand = brand or part.get("brand")
+        part_name = (
+            part.get("name")
+            or part.get("title")
+            or part.get("description")
+        )
+
+        created_at = now_utc()
+
+        # Сохраняем обратную связь без потери старой логики.
         cursor = db.execute(
             """
             INSERT INTO part_feedback (
-                search_result_id,
-                article,
-                brand,
-                feedback,
-                note,
-                created_at
+                search_result_id, article, brand,
+                feedback, note, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 int(search_result_id),
-                article,
-                brand,
+                actual_article,
+                actual_brand,
                 feedback,
                 note,
-                now_utc(),
+                created_at,
             ),
         )
 
-        return cursor.lastrowid
+        feedback_id = cursor.lastrowid
+
+        # В обучающую базу идут только реальные оценки.
+        # "Не проверено" не считается доказательством.
+        normalized = normalize_article(actual_article)
+
+        if feedback in ("fits", "does_not_fit") and normalized:
+            db.execute(
+                """
+                INSERT INTO compatibility_knowledge (
+                    search_result_id,
+                    vehicle_ref,
+                    make,
+                    model,
+                    year,
+                    query,
+                    query_type,
+                    article,
+                    article_normalized,
+                    brand,
+                    part_name,
+                    supplier,
+                    feedback,
+                    note,
+                    created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(search_result_id),
+                    result_row.get("vehicle_ref"),
+                    result_row.get("make"),
+                    result_row.get("model"),
+                    result_row.get("year"),
+                    result_row.get("query"),
+                    result_row.get("query_type"),
+                    str(actual_article),
+                    normalized,
+                    actual_brand,
+                    part_name,
+                    result_row.get("supplier"),
+                    feedback,
+                    note,
+                    created_at,
+                ),
+            )
+
+        return feedback_id
 
 
 def recent_feedback(limit=50):
-    """Возвращает последние подтверждения совместимости."""
+    """Возвращает последние оценки совместимости."""
     limit = max(1, min(int(limit), 200))
 
     with connect() as db:
@@ -444,3 +605,171 @@ def recent_feedback(limit=50):
         ).fetchall()
 
     return [dict(row) for row in rows]
+
+
+def get_compatibility_knowledge(
+    vehicle_ref=None,
+    make=None,
+    model=None,
+    year=None,
+    article=None,
+    brand=None,
+    limit=100,
+):
+    """
+    Ищет обучающие примеры по автомобилю и детали.
+    Возвращает только подтверждённые оценки.
+    """
+    limit = max(1, min(int(limit), 500))
+
+    conditions = []
+    params = []
+
+    if vehicle_ref:
+        conditions.append("vehicle_ref = ?")
+        params.append(str(vehicle_ref))
+
+    if make:
+        conditions.append("LOWER(make) = LOWER(?)")
+        params.append(str(make))
+
+    if model:
+        conditions.append("LOWER(model) = LOWER(?)")
+        params.append(str(model))
+
+    if year:
+        conditions.append("year = ?")
+        params.append(str(year))
+
+    if article:
+        normalized = normalize_article(article)
+        conditions.append("article_normalized = ?")
+        params.append(normalized)
+
+    if brand:
+        conditions.append("LOWER(brand) = LOWER(?)")
+        params.append(str(brand))
+
+    where = " AND ".join(conditions) if conditions else "1=1"
+
+    with connect() as db:
+        rows = db.execute(
+            f"""
+            SELECT *
+            FROM compatibility_knowledge
+            WHERE {where}
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (*params, limit),
+        ).fetchall()
+
+    return [dict(row) for row in rows]
+
+
+def get_part_knowledge(
+    article,
+    vehicle_ref=None,
+    make=None,
+    model=None,
+    year=None,
+):
+    """
+    Возвращает сводку подтверждений по артикулу.
+    Не делает автоматический вывод о совместимости,
+    а показывает накопленные факты.
+    """
+    normalized = normalize_article(article)
+
+    if not normalized:
+        return []
+
+    conditions = ["article_normalized = ?"]
+    params = [normalized]
+
+    if vehicle_ref:
+        conditions.append("vehicle_ref = ?")
+        params.append(str(vehicle_ref))
+
+    if make:
+        conditions.append("LOWER(make) = LOWER(?)")
+        params.append(str(make))
+
+    if model:
+        conditions.append("LOWER(model) = LOWER(?)")
+        params.append(str(model))
+
+    if year:
+        conditions.append("year = ?")
+        params.append(str(year))
+
+    where = " AND ".join(conditions)
+
+    with connect() as db:
+        rows = db.execute(
+            f"""
+            SELECT
+                article,
+                brand,
+                make,
+                model,
+                year,
+                COUNT(*) AS total_checks,
+                SUM(CASE WHEN feedback = 'fits' THEN 1 ELSE 0 END)
+                    AS fits_count,
+                SUM(CASE WHEN feedback = 'does_not_fit' THEN 1 ELSE 0 END)
+                    AS does_not_fit_count,
+                MAX(created_at) AS last_checked
+            FROM compatibility_knowledge
+            WHERE {where}
+            GROUP BY article_normalized, brand, make, model, year
+            ORDER BY total_checks DESC, last_checked DESC
+            """,
+            params,
+        ).fetchall()
+
+    return [dict(row) for row in rows]
+
+
+def recent_learning_examples(limit=50):
+    """Последние подтверждённые обучающие примеры."""
+    limit = max(1, min(int(limit), 200))
+
+    with connect() as db:
+        rows = db.execute(
+            """
+            SELECT *
+            FROM compatibility_knowledge
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+    return [dict(row) for row in rows]
+
+
+def learning_stats():
+    """Статистика накопленных обучающих примеров."""
+    with connect() as db:
+        row = db.execute(
+            """
+            SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN feedback = 'fits' THEN 1 ELSE 0 END)
+                    AS fits,
+                SUM(CASE WHEN feedback = 'does_not_fit' THEN 1 ELSE 0 END)
+                    AS does_not_fit,
+                COUNT(DISTINCT article_normalized) AS unique_articles,
+                COUNT(DISTINCT vehicle_ref) AS unique_vehicles
+            FROM compatibility_knowledge
+            """
+        ).fetchone()
+
+    return dict(row) if row else {
+        "total": 0,
+        "fits": 0,
+        "does_not_fit": 0,
+        "unique_articles": 0,
+        "unique_vehicles": 0,
+    }
