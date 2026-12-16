@@ -28,7 +28,7 @@ STATIC_DIR = BASE_DIR / "static"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
-    version="0.4.0",
+    version="0.4.1",
 )
 
 app.mount(
@@ -110,7 +110,8 @@ def parse_sort_number(value):
 def get_delivery_sort_value(item):
     """
     Используем только числовые значения срока.
-    Текстовые описания не преобразуем в дни без подтверждения формата.
+    Текстовые описания не преобразуем в дни
+    без подтверждения формата.
     """
     values = []
 
@@ -251,7 +252,7 @@ def health():
 
     return {
         "status": "ok",
-        "version": "0.4.0",
+        "version": "0.4.1",
         "mode": "configured" if configured else "demo",
         "rossko_configured": configured,
         "live_supplier_search": "not_verified",
@@ -482,62 +483,137 @@ def identify_vehicle(req: VehicleRequest):
             detail=str(error),
         )
 
-    vehicle = data.get("exactMatch") or {}
+    vehicle = (
+        data.get("match")
+        or data.get("exactMatch")
+        or {}
+    )
+
+    if not isinstance(vehicle, dict):
+        vehicle = {}
 
     if not vehicle:
         matches = data.get("matches") or []
 
-        if matches:
+        if matches and isinstance(matches[0], dict):
             vehicle = matches[0]
 
     references = data.get("catalogReferences") or []
     catalog = references[0] if references else {}
 
+    if not isinstance(catalog, dict):
+        catalog = {}
+
     manufacturer = (
         vehicle.get("manufacturer")
+        or vehicle.get("make")
+        or catalog.get("manufacturer")
+        or catalog.get("make")
+    )
+
+    make = (
+        vehicle.get("make")
+        or vehicle.get("manufacturer")
+        or catalog.get("make")
         or catalog.get("manufacturer")
     )
 
     model = (
         vehicle.get("modelName")
         or vehicle.get("model")
+        or catalog.get("modelName")
         or catalog.get("model")
     )
 
     year = (
         vehicle.get("productionYear")
+        or vehicle.get("year")
         or catalog.get("productionYear")
+        or catalog.get("year")
     )
 
-    if not manufacturer and not model:
+    engine_list = (
+        catalog.get("engines")
+        or vehicle.get("engines")
+        or []
+    )
+
+    if isinstance(engine_list, str):
+        engine_list = [engine_list]
+
+    country = (
+        vehicle.get("country")
+        or catalog.get("country")
+    )
+
+    warnings = (
+        vehicle.get("warnings")
+        or data.get("warnings")
+        or []
+    )
+
+    if isinstance(warnings, str):
+        warnings = [warnings]
+
+    decode_status = (
+        vehicle.get("decodeStatus")
+        or data.get("decodeStatus")
+        or "unknown"
+    )
+
+    format_valid = vehicle.get("formatValid")
+
+    if not make and not manufacturer and not model:
         return {
             "status": "not_found",
             "message": (
-                "Автомобиль не удалось определить. "
-                "Проверьте VIN или FRAME."
+                "Vinroku получил VIN, но не смог определить "
+                "производителя или модель автомобиля."
             ),
             "accuracy": data.get("accuracy"),
+            "decode_status": decode_status,
+            "format_valid": format_valid,
+            "warnings": warnings,
         }
 
-    engine_list = catalog.get("engines") or []
+    partial = (
+        decode_status == "partial"
+        or not model
+        or not year
+    )
+
+    message = (
+        f"Автомобиль: {make or manufacturer or '—'}. "
+        f"Модель: {model or 'не определена'}. "
+        f"Год: {year or 'не определён'}. "
+        f"Двигатель: "
+        f"{', '.join(engine_list) if engine_list else 'не определён'}."
+    )
+
+    if partial:
+        message += (
+            " Получена частичная расшифровка. "
+            "Некоторые характеристики требуют уточнения."
+        )
 
     return {
         "status": "identified",
-        "message": (
-            f"Автомобиль: {manufacturer or '—'} "
-            f"{model or ''}. "
-            f"Год: {year or 'не определён'}. "
-            f"Двигатель: "
-            f"{', '.join(engine_list) if engine_list else 'не определён'}."
-        ),
-        "make": manufacturer,
+        "message": message,
+        "make": make or manufacturer,
         "model": model,
         "year": year,
-        "model_code": vehicle.get("modelCode"),
+        "model_code": (
+            vehicle.get("modelCode")
+            or catalog.get("modelCode")
+        ),
         "engines": engine_list,
         "drives": catalog.get("drives") or [],
         "gearboxes": catalog.get("gearboxes") or [],
+        "country": country,
         "accuracy": data.get("accuracy"),
+        "decode_status": decode_status,
+        "format_valid": format_valid,
+        "warnings": warnings,
         "input_type": req.kind,
         "input": req.value.strip().upper(),
     }
