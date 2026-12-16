@@ -1,5 +1,6 @@
 
 import os
+from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 
 from zeep import Client
@@ -21,15 +22,27 @@ class RosskoAPIError(RuntimeError):
 @lru_cache(maxsize=2)
 def get_soap_client(service_name):
     wsdl = f"{BASE_URL}/{service_name}?wsdl"
-    transport = Transport(timeout=20, operation_timeout=30)
-    return Client(wsdl=wsdl, transport=transport)
+    transport = Transport(
+        timeout=20,
+        operation_timeout=30,
+    )
+    return Client(
+        wsdl=wsdl,
+        transport=transport,
+    )
 
 
 def to_dict(value):
     if value is None:
         return {}
 
-    result = serialize_object(value, target_cls=dict)
+    try:
+        result = serialize_object(
+            value,
+            target_cls=dict,
+        )
+    except Exception:
+        return {}
 
     return result if isinstance(result, dict) else {}
 
@@ -38,10 +51,11 @@ def get_value(data, *names, default=None):
     if not isinstance(data, dict):
         return default
 
-    for name in names:
-        for key, value in data.items():
-            if key.lower() == name.lower():
-                return value
+    wanted = {str(name).lower() for name in names}
+
+    for key, value in data.items():
+        if str(key).lower() in wanted:
+            return value
 
     return default
 
@@ -77,10 +91,60 @@ def find_result(data, result_name):
     for value in data.values():
         if isinstance(value, dict):
             result = find_result(value, result_name)
+
             if result:
                 return result
 
     return {}
+
+
+def parse_number(value):
+    if value is None or isinstance(value, bool):
+        return None
+
+    try:
+        normalized = str(value).strip().replace(",", ".")
+
+        if not normalized:
+            return None
+
+        number = Decimal(normalized)
+
+        if not number.is_finite():
+            return None
+
+        return number
+
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def parse_count(value):
+    number = parse_number(value)
+
+    if number is None or number < 0:
+        return 0
+
+    return int(number)
+
+
+def success_value(value):
+    if isinstance(value, bool):
+        return value
+
+    if isinstance(value, (int, float)):
+        return value == 1
+
+    if isinstance(value, str):
+        return value.strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "success",
+            "ok",
+        }
+
+    return False
 
 
 class RosskoClient:
@@ -118,10 +182,13 @@ class RosskoClient:
                 result = to_dict(response)
 
             success = get_value(
-                result, "success", "Success", default=False
+                result,
+                "success",
+                "Success",
+                default=False,
             )
 
-            if not success:
+            if not success_value(success):
                 message = get_value(
                     result,
                     "message",
@@ -140,11 +207,18 @@ class RosskoClient:
                 delivery = to_dict(delivery)
 
                 name = str(
-                    get_value(delivery, "name", default="")
+                    get_value(
+                        delivery,
+                        "name",
+                        default="",
+                    )
                 ).lower()
 
                 if "самовывоз" in name:
-                    delivery_id = get_value(delivery, "id")
+                    delivery_id = get_value(
+                        delivery,
+                        "id",
+                    )
 
                     if delivery_id:
                         return str(delivery_id)
@@ -155,6 +229,7 @@ class RosskoClient:
 
         except RosskoAPIError:
             raise
+
         except Exception as error:
             raise RosskoAPIError(
                 f"Ошибка получения настроек ROSSKO: {error}"
@@ -164,7 +239,9 @@ class RosskoClient:
         query = str(query).strip()
 
         if len(query) < 2:
-            raise ValueError("Поисковый запрос слишком короткий.")
+            raise ValueError(
+                "Поисковый запрос слишком короткий."
+            )
 
         try:
             delivery_id = self.get_pickup_delivery_id()
@@ -178,16 +255,22 @@ class RosskoClient:
                 delivery_id=delivery_id,
             )
 
-            result = find_result(response, "SearchResult")
+            result = find_result(
+                response,
+                "SearchResult",
+            )
 
             if not result:
                 result = to_dict(response)
 
             success = get_value(
-                result, "success", "Success", default=False
+                result,
+                "success",
+                "Success",
+                default=False,
             )
 
-            if not success:
+            if not success_value(success):
                 message = get_value(
                     result,
                     "message",
@@ -209,6 +292,7 @@ class RosskoClient:
 
         except (RosskoAPIError, ValueError):
             raise
+
         except Exception as error:
             raise RosskoAPIError(
                 f"Ошибка поиска ROSSKO: {error}"
@@ -228,32 +312,58 @@ class RosskoClient:
         for raw_stock in stocks:
             stock = to_dict(raw_stock)
 
+            count = parse_count(
+                get_value(
+                    stock,
+                    "count",
+                    default=0,
+                )
+            )
+
+            price_value = parse_number(
+                get_value(stock, "price")
+            )
+
             normalized_stocks.append({
                 "stock_id": get_value(stock, "id"),
-                "price": get_value(stock, "price"),
-                "count": get_value(stock, "count", default=0),
-                "delivery_days": get_value(stock, "delivery"),
-                "description": get_value(stock, "description"),
-                "extra": get_value(stock, "extra"),
+                "price": (
+                    float(price_value)
+                    if price_value is not None
+                    else None
+                ),
+                "count": count,
+                "delivery_days": get_value(
+                    stock,
+                    "delivery",
+                ),
+                "description": get_value(
+                    stock,
+                    "description",
+                ),
+                "extra": get_value(
+                    stock,
+                    "extra",
+                ),
             })
 
         available = [
-            stock for stock in normalized_stocks
-            if int(stock["count"] or 0) > 0
+            stock
+            for stock in normalized_stocks
+            if stock["count"] > 0
         ]
 
         prices = [
-            float(stock["price"])
+            stock["price"]
             for stock in available
             if stock["price"] is not None
         ]
 
         total_count = sum(
-            int(stock["count"] or 0)
+            stock["count"]
             for stock in normalized_stocks
         )
 
-        if total_count:
+        if total_count > 0:
             availability = f"В наличии: {total_count}"
         else:
             availability = "Нет подтверждённого остатка"
@@ -270,19 +380,45 @@ class RosskoClient:
             cross = to_dict(raw_cross)
 
             analogs.append({
-                "article": get_value(cross, "partnumber"),
-                "brand": get_value(cross, "brand"),
-                "name": get_value(cross, "name"),
+                "article": get_value(
+                    cross,
+                    "partnumber",
+                ),
+                "brand": get_value(
+                    cross,
+                    "brand",
+                ),
+                "name": get_value(
+                    cross,
+                    "name",
+                ),
+                "fitment_verified": False,
             })
 
+        brand = get_value(
+            part,
+            "brand",
+        )
+
         return {
-            "name": get_value(part, "name", default="Без названия"),
-            "article": get_value(part, "partnumber"),
-            "brand": get_value(part, "brand"),
+            "name": get_value(
+                part,
+                "name",
+                default="Без названия",
+            ),
+            "article": get_value(
+                part,
+                "partnumber",
+            ),
+            "brand": brand,
             "price": min(prices) if prices else None,
             "availability": availability,
+            "stock_count": total_count,
+            "has_stock": total_count > 0,
             "analogs": analogs,
+            "analogs_count": len(analogs),
             "fitment": "Совместимость требует проверки",
+            "fitment_verified": False,
             "status": "Получено от ROSSKO",
             "searched_for": query,
             "query_type": "rossko",
