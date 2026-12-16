@@ -2,9 +2,6 @@
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from typing import Literal
-from urllib.parse import quote
-from urllib.request import Request, urlopen
-from urllib.error import HTTPError, URLError
 import json
 import re
 
@@ -35,13 +32,13 @@ from rossko import (
     RosskoAPIError,
 )
 
-from vinroku import lookup_vehicle
+from vinroku import decode_vehicle
 
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.8.0"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
@@ -117,65 +114,6 @@ def get_rossko_client():
         return RosskoClient.from_env()
     except RosskoNotConfigured:
         return None
-
-
-def lookup_nhtsa(vin):
-    """
-    Дополнительная расшифровка VIN через официальный NHTSA vPIC.
-    """
-    vin = vin.strip().upper()
-
-    if not re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", vin):
-        return None, "invalid_vin_format"
-
-    url = (
-        "https://vpic.nhtsa.dot.gov/api/vehicles/"
-        f"DecodeVinValuesExtended/{quote(vin)}?format=json"
-    )
-
-    request = Request(
-        url,
-        headers={
-            "Accept": "application/json",
-            "User-Agent": f"RemzonaAI/{APP_VERSION}",
-        },
-        method="GET",
-    )
-
-    try:
-        with urlopen(request, timeout=15) as response:
-            data = json.loads(
-                response.read().decode("utf-8")
-            )
-
-        results = data.get("Results") or []
-
-        if not results or not isinstance(results[0], dict):
-            return None, "no_data"
-
-        result = results[0]
-
-        useful_fields = (
-            "Make",
-            "Model",
-            "ModelYear",
-            "EngineModel",
-            "DisplacementL",
-        )
-
-        if not any(result.get(key) for key in useful_fields):
-            return None, "no_data"
-
-        return result, "ok"
-
-    except HTTPError:
-        return None, "http_error"
-
-    except (URLError, TimeoutError, OSError):
-        return None, "unavailable"
-
-    except (json.JSONDecodeError, ValueError, TypeError):
-        return None, "invalid_response"
 
 
 def parse_sort_number(value):
@@ -289,16 +227,6 @@ def get_result_text(item):
             stock.get("extra"),
         ])
 
-    for analog in item.get("analogs") or []:
-        if not isinstance(analog, dict):
-            continue
-
-        values.extend([
-            analog.get("name"),
-            analog.get("article"),
-            analog.get("brand"),
-        ])
-
     return " ".join(
         str(value)
         for value in values
@@ -314,6 +242,9 @@ def apply_part_intent(results, query):
 
     for original in results:
         item = dict(original)
+
+        # Основную позицию проверяем отдельно.
+        # Описания аналогов не должны влиять на неё.
         result_text = get_result_text(item)
 
         found_side = detect_side(result_text)
@@ -363,11 +294,13 @@ def apply_part_intent(results, query):
             and type_match in ("matched", "not_requested")
         ):
             item["search_relevance"] = "high"
+
         elif (
             side_match in ("matched", "not_requested")
             and type_match in ("matched", "not_requested")
         ):
             item["search_relevance"] = "normal"
+
         else:
             item["search_relevance"] = "requires_check"
 
@@ -479,10 +412,10 @@ def apply_learning_to_part(
     year=None,
 ):
     """
-    Добавляет к детали сведения из накопленной базы совместимости.
+    Получает исторические отзывы по артикулу.
 
-    Исторические подтверждения не являются автоматической
-    гарантией совместимости с текущим автомобилем.
+    Исторические отзывы не являются автоматическим
+    подтверждением совместимости с текущим автомобилем.
     """
     if not isinstance(part, dict):
         return part
@@ -509,13 +442,20 @@ def apply_learning_to_part(
             year=year,
         )
 
-        if not isinstance(knowledge, dict):
-            knowledge = {}
+        if not isinstance(knowledge, list):
+            knowledge = []
 
-        fits = int(knowledge.get("fits") or 0)
-        does_not_fit = int(
-            knowledge.get("does_not_fit") or 0
-        )
+        fits = 0
+        does_not_fit = 0
+
+        for record in knowledge:
+            if not isinstance(record, dict):
+                continue
+
+            fits += int(record.get("fits_count") or 0)
+            does_not_fit += int(
+                record.get("does_not_fit_count") or 0
+            )
 
         fits = max(fits, 0)
         does_not_fit = max(does_not_fit, 0)
@@ -528,9 +468,7 @@ def apply_learning_to_part(
         if fits > 0 and does_not_fit > 0:
             part["learning_status"] = "conflicting"
             part["learning_message"] = (
-                "В базе есть противоречивые отзывы: "
-                "одни пользователи подтвердили совместимость, "
-                "другие сообщили, что деталь не подошла. "
+                "В базе есть противоречивые отзывы. "
                 "Нужна дополнительная проверка."
             )
 
@@ -549,7 +487,7 @@ def apply_learning_to_part(
             )
             part["learning_message"] = (
                 "Есть предыдущие сообщения, "
-                "что эта деталь не подошла. "
+                "что деталь не подошла. "
                 "Перед выбором требуется проверка."
             )
 
@@ -584,8 +522,6 @@ def apply_learning_knowledge(
     """
     Обогащает обучающими сведениями основную позицию
     и каждый аналог.
-
-    Не удаляет результаты и не меняет их сортировку.
     """
     output = []
 
@@ -698,10 +634,6 @@ def persist_search_results(
     year=None,
     supplier="ROSSKO",
 ):
-    """
-    Сохраняет результаты поиска и аналоги.
-    Добавляет каждому результату его result_id.
-    """
     saved_results = []
 
     for original in results:
@@ -728,6 +660,412 @@ def persist_search_results(
     return saved_results
 
 
+def profile_field(profile, name):
+    """
+    Читает поле расширенного профиля.
+
+    Поле может быть обычным значением или объектом:
+    {
+        "value": "...",
+        "source": "...",
+        "confidence": "...",
+        "status": "..."
+    }
+    """
+    if not isinstance(profile, dict):
+        return None
+
+    fields = profile.get("fields") or {}
+
+    if not isinstance(fields, dict):
+        return None
+
+    item = fields.get(name)
+
+    if isinstance(item, dict):
+        return item.get("value")
+
+    return item
+
+
+def profile_field_details(profile, name):
+    if not isinstance(profile, dict):
+        return {}
+
+    fields = profile.get("fields") or {}
+
+    if not isinstance(fields, dict):
+        return {}
+
+    item = fields.get(name)
+
+    return item if isinstance(item, dict) else {}
+
+
+def build_vehicle_conflicts(profile):
+    conflicts = []
+
+    if not isinstance(profile, dict):
+        return conflicts
+
+    fields = profile.get("fields") or {}
+
+    if not isinstance(fields, dict):
+        return conflicts
+
+    for field_name, field_data in fields.items():
+        if not isinstance(field_data, dict):
+            continue
+
+        if field_data.get("status") == "conflict":
+            conflicts.append({
+                "field": field_name,
+                "value": field_data.get("value"),
+                "source": field_data.get("source"),
+                "sources": (
+                    field_data.get("sources")
+                    or field_data.get("values")
+                    or []
+                ),
+                "confidence": field_data.get("confidence"),
+                "status": "conflict",
+            })
+
+    return conflicts
+
+
+def build_engine_description(profile, nhtsa):
+    parts = []
+
+    engine_code = profile_field(profile, "engine_code")
+    engine_model = profile_field(profile, "engine_model")
+    displacement = profile_field(profile, "displacement_l")
+    cylinders = profile_field(profile, "cylinders")
+    power = profile_field(profile, "engine_power_hp")
+
+    if engine_code:
+        parts.append(str(engine_code))
+    elif engine_model:
+        parts.append(str(engine_model))
+
+    if displacement:
+        parts.append(f"{displacement} л")
+    elif nhtsa.get("DisplacementL"):
+        parts.append(f"{nhtsa.get('DisplacementL')} л")
+
+    if cylinders:
+        parts.append(f"{cylinders} цилиндров")
+    elif nhtsa.get("EngineCylinders"):
+        parts.append(
+            f"{nhtsa.get('EngineCylinders')} цилиндров"
+        )
+
+    if power:
+        parts.append(f"{power} л.с.")
+    elif nhtsa.get("EngineHP"):
+        parts.append(f"{nhtsa.get('EngineHP')} л.с.")
+
+    if not parts:
+        return []
+
+    return [", ".join(parts)]
+
+
+def build_vehicle_response(req, decoded):
+    vinroku_data = decoded.get("vinroku") or {}
+    nhtsa_data = decoded.get("nhtsa") or {}
+    nhtsa_error = decoded.get("nhtsa_error")
+    profile = decoded.get("vehicle_profile") or {}
+
+    if not isinstance(vinroku_data, dict):
+        vinroku_data = {}
+
+    if not isinstance(nhtsa_data, dict):
+        nhtsa_data = {}
+
+    if not isinstance(profile, dict):
+        profile = {}
+
+    vehicle = (
+        vinroku_data.get("match")
+        or vinroku_data.get("exactMatch")
+        or {}
+    )
+
+    if not isinstance(vehicle, dict):
+        vehicle = {}
+
+    if not vehicle:
+        matches = vinroku_data.get("matches") or []
+
+        if matches and isinstance(matches[0], dict):
+            vehicle = matches[0]
+
+    catalog_references = (
+        vinroku_data.get("catalogReferences") or []
+    )
+
+    catalog = (
+        catalog_references[0]
+        if catalog_references
+        and isinstance(catalog_references[0], dict)
+        else {}
+    )
+
+    make = (
+        profile_field(profile, "make")
+        or vehicle.get("make")
+        or vehicle.get("manufacturer")
+        or catalog.get("make")
+        or nhtsa_data.get("Make")
+    )
+
+    manufacturer = (
+        profile_field(profile, "manufacturer")
+        or vehicle.get("manufacturer")
+        or catalog.get("manufacturer")
+        or nhtsa_data.get("Manufacturer")
+        or make
+    )
+
+    model = (
+        profile_field(profile, "model")
+        or vehicle.get("model")
+        or vehicle.get("modelName")
+        or catalog.get("model")
+        or catalog.get("modelName")
+        or nhtsa_data.get("Model")
+    )
+
+    year = (
+        profile_field(profile, "model_year")
+        or vehicle.get("modelYear")
+        or vehicle.get("productionYear")
+        or vehicle.get("year")
+        or nhtsa_data.get("ModelYear")
+    )
+
+    model_code = (
+        profile_field(profile, "model_code")
+        or vehicle.get("modelCode")
+        or catalog.get("modelCode")
+    )
+
+    country = (
+        profile_field(profile, "plant_country")
+        or vehicle.get("plantCountry")
+        or vehicle.get("country")
+        or nhtsa_data.get("PlantCountry")
+    )
+
+    body_class = (
+        profile_field(profile, "body_style")
+        or nhtsa_data.get("BodyClass")
+    )
+
+    fuel_type = (
+        profile_field(profile, "fuel_type")
+        or nhtsa_data.get("FuelTypePrimary")
+    )
+
+    transmission = (
+        profile_field(profile, "transmission_type")
+        or nhtsa_data.get("TransmissionStyle")
+    )
+
+    drive_type = profile_field(profile, "drive_type")
+
+    engines = build_engine_description(
+        profile,
+        nhtsa_data,
+    )
+
+    if not engines:
+        catalog_engines = (
+            catalog.get("engines")
+            or vehicle.get("engines")
+            or []
+        )
+
+        if isinstance(catalog_engines, str):
+            catalog_engines = [catalog_engines]
+
+        if isinstance(catalog_engines, list):
+            engines = catalog_engines
+
+    drives = (
+        catalog.get("drives")
+        or ([drive_type] if drive_type else [])
+    )
+
+    gearboxes = (
+        catalog.get("gearboxes")
+        or ([transmission] if transmission else [])
+    )
+
+    warnings = (
+        vehicle.get("warnings")
+        or vinroku_data.get("warnings")
+        or []
+    )
+
+    if isinstance(warnings, str):
+        warnings = [warnings]
+
+    conflicts = build_vehicle_conflicts(profile)
+
+    decode_status = (
+        vehicle.get("decodeStatus")
+        or vinroku_data.get("decodeStatus")
+        or decoded.get("status")
+        or "unknown"
+    )
+
+    format_valid = (
+        vehicle.get("formatValid")
+        if "formatValid" in vehicle
+        else vehicle.get("valid")
+    )
+
+    if not make and not manufacturer and not model:
+        return {
+            "status": "not_found",
+            "message": (
+                "Не удалось определить автомобиль. "
+                "Проверьте VIN/FRAME или заполните "
+                "характеристики вручную."
+            ),
+            "decode_status": decode_status,
+            "format_valid": format_valid,
+            "vinroku_status": (
+                "ok" if vinroku_data else "error"
+            ),
+            "nhtsa_status": (
+                "ok" if nhtsa_data
+                else "unavailable" if nhtsa_error
+                else "not_applicable"
+            ),
+            "nhtsa_error": nhtsa_error,
+            "vehicle_profile": profile,
+            "source_conflicts": conflicts,
+            "warnings": warnings,
+            "input_type": req.kind,
+            "input": req.value.strip().upper(),
+        }
+
+    partial = (
+        not model
+        or not year
+        or not engines
+    )
+
+    message = (
+        f"Автомобиль: {make or manufacturer or 'не определён'}. "
+        f"Модель: {model or 'не определена'}. "
+        f"Год: {year or 'не определён'}. "
+        f"Двигатель: "
+        f"{engines[0] if engines else 'не определён'}."
+    )
+
+    if partial:
+        message += (
+            " Получена частичная расшифровка. "
+            "Некоторые характеристики требуют уточнения."
+        )
+    else:
+        message += " Основные характеристики определены."
+
+    if conflicts:
+        message += (
+            " Обнаружены расхождения между источниками. "
+            "Проверьте характеристики перед подбором."
+        )
+
+    if nhtsa_error:
+        message += (
+            " Дополнительная расшифровка NHTSA "
+            "не получена."
+        )
+
+    return {
+        "status": "identified",
+        "message": message,
+
+        # Прежние поля для совместимости интерфейса.
+        "make": make or manufacturer,
+        "manufacturer": manufacturer,
+        "model": model,
+        "year": year,
+        "model_code": model_code,
+        "engines": engines,
+        "drives": drives,
+        "gearboxes": gearboxes,
+        "country": country,
+        "body_class": body_class,
+        "fuel_type": fuel_type,
+        "transmission": transmission,
+
+        # Расширенные характеристики.
+        "vehicle_profile": profile,
+        "trim": profile_field(profile, "trim"),
+        "vehicle_type": profile_field(profile, "vehicle_type"),
+        "drive_type": drive_type,
+        "engine_code": profile_field(profile, "engine_code"),
+        "displacement_l": profile_field(
+            profile,
+            "displacement_l",
+        ),
+        "engine_power_hp": profile_field(
+            profile,
+            "engine_power_hp",
+        ),
+        "transmission_gears": profile_field(
+            profile,
+            "transmission_gears",
+        ),
+        "plant_country": profile_field(
+            profile,
+            "plant_country",
+        ),
+        "plant_city": profile_field(
+            profile,
+            "plant_city",
+        ),
+        "market_region": profile_field(
+            profile,
+            "market_region",
+        ),
+
+        # Подробности источников и достоверности.
+        "field_details": (
+            profile.get("fields") or {}
+        ),
+        "source_metadata": (
+            profile.get("sources") or {}
+        ),
+        "source_conflicts": conflicts,
+
+        # Сырые данные NHTSA сохраняются для проверки.
+        "nhtsa": nhtsa_data,
+        "nhtsa_error": nhtsa_error,
+
+        "accuracy": vinroku_data.get("accuracy"),
+        "decode_status": decode_status,
+        "format_valid": format_valid,
+        "vinroku_status": (
+            "ok" if vinroku_data else "error"
+        ),
+        "nhtsa_status": (
+            "ok" if nhtsa_data
+            else "unavailable" if nhtsa_error
+            else "not_applicable"
+        ),
+        "warnings": warnings,
+        "input_type": req.kind,
+        "input": req.value.strip().upper(),
+    }
+
+
 @app.get("/", response_class=HTMLResponse)
 def home():
     index_file = STATIC_DIR / "index.html"
@@ -752,6 +1090,7 @@ def health():
         "rossko_configured": configured,
         "live_supplier_search": "not_verified",
         "vin_decoder": "vinroku+nhtsa",
+        "vehicle_profile": "extended",
         "result_storage": "enabled",
         "part_selection": "enabled",
         "compatibility_feedback": "enabled",
@@ -793,7 +1132,6 @@ def search(req: SearchRequest):
         req.sort_by,
     )
 
-    # Добавляем обучающие сведения к основной позиции и аналогам.
     results = apply_learning_knowledge(
         results,
         vehicle_ref=req.vehicle_ref,
@@ -977,7 +1315,6 @@ def bulk_search(req: BulkRequest):
         req.sort_by,
     )
 
-    # Обучение применяется также к пакетному поиску.
     results = apply_learning_knowledge(
         results,
         vehicle_ref=req.vehicle_ref,
@@ -1045,9 +1382,6 @@ def bulk_search(req: BulkRequest):
 
 
 def find_saved_part(result, article, brand=None):
-    """
-    Ищет оригинал или аналог среди сохранённых результатов.
-    """
     if not isinstance(result, dict):
         return None
 
@@ -1214,11 +1548,10 @@ def submit_feedback(
 
 @app.post("/api/vehicle/identify")
 def identify_vehicle(req: VehicleRequest):
-    vinroku_data = None
-    vinroku_error = None
+    normalized_value = req.value.strip().upper()
 
     try:
-        vinroku_data = lookup_vehicle(req.value)
+        decoded = decode_vehicle(normalized_value)
 
     except ValueError as error:
         raise HTTPException(
@@ -1227,283 +1560,40 @@ def identify_vehicle(req: VehicleRequest):
         )
 
     except RuntimeError as error:
-        vinroku_error = str(error)
-
-    data = vinroku_data or {}
-
-    vehicle = (
-        data.get("match")
-        or data.get("exactMatch")
-        or {}
-    )
-
-    if not isinstance(vehicle, dict):
-        vehicle = {}
-
-    if not vehicle:
-        matches = data.get("matches") or []
-
-        if matches and isinstance(matches[0], dict):
-            vehicle = matches[0]
-
-    references = data.get("catalogReferences") or []
-    catalog = references[0] if references else {}
-
-    if not isinstance(catalog, dict):
-        catalog = {}
-
-    make = (
-        vehicle.get("make")
-        or vehicle.get("manufacturer")
-        or catalog.get("make")
-        or catalog.get("manufacturer")
-    )
-
-    manufacturer = (
-        vehicle.get("manufacturer")
-        or vehicle.get("make")
-        or catalog.get("manufacturer")
-        or catalog.get("make")
-    )
-
-    model = (
-        vehicle.get("modelName")
-        or vehicle.get("model")
-        or catalog.get("modelName")
-        or catalog.get("model")
-    )
-
-    year = (
-        vehicle.get("productionYear")
-        or vehicle.get("year")
-        or catalog.get("productionYear")
-        or catalog.get("year")
-    )
-
-    engine_list = (
-        catalog.get("engines")
-        or vehicle.get("engines")
-        or []
-    )
-
-    if isinstance(engine_list, str):
-        engine_list = [engine_list]
-
-    country = (
-        vehicle.get("country")
-        or catalog.get("country")
-    )
-
-    nhtsa_data = None
-    nhtsa_status = "not_applicable"
-
-    if req.kind == "vin":
-        nhtsa_data, nhtsa_status = lookup_nhtsa(
-            req.value
+        raise HTTPException(
+            status_code=502,
+            detail=str(error),
         )
 
-    conflicts = []
-
-    if nhtsa_data:
-        nhtsa_make = nhtsa_data.get("Make")
-        nhtsa_model = nhtsa_data.get("Model")
-        nhtsa_year = nhtsa_data.get("ModelYear")
-
-        comparisons = [
-            ("make", make, nhtsa_make),
-            ("model", model, nhtsa_model),
-            ("year", year, nhtsa_year),
-        ]
-
-        for field, primary, secondary in comparisons:
-            if primary and secondary:
-                if str(primary).strip().casefold() != (
-                    str(secondary).strip().casefold()
-                ):
-                    conflicts.append({
-                        "field": field,
-                        "vinroku": str(primary),
-                        "nhtsa": str(secondary),
-                    })
-
-        if not make and nhtsa_make:
-            make = nhtsa_make
-
-        if not manufacturer and nhtsa_make:
-            manufacturer = nhtsa_make
-
-        if not model and nhtsa_model:
-            model = nhtsa_model
-
-        if not year and nhtsa_year:
-            year = nhtsa_year
-
-        if not country and nhtsa_data.get("PlantCountry"):
-            country = nhtsa_data.get("PlantCountry")
-
-        if not engine_list:
-            engine_model = nhtsa_data.get("EngineModel")
-            displacement = nhtsa_data.get("DisplacementL")
-            cylinders = nhtsa_data.get("EngineCylinders")
-            configuration = nhtsa_data.get(
-                "EngineConfiguration"
-            )
-
-            engine_parts = []
-
-            if engine_model:
-                engine_parts.append(str(engine_model))
-
-            details = []
-
-            if displacement:
-                details.append(f"{displacement} л")
-
-            if configuration:
-                details.append(str(configuration))
-            elif cylinders:
-                details.append(f"{cylinders} цилиндров")
-
-            if details:
-                engine_parts.append(
-                    " (" + ", ".join(details) + ")"
-                )
-
-            if engine_parts:
-                engine_list = ["".join(engine_parts)]
-
-    body_class = (
-        nhtsa_data.get("BodyClass")
-        if nhtsa_data else None
-    )
-
-    fuel_type = (
-        nhtsa_data.get("FuelTypePrimary")
-        if nhtsa_data else None
-    )
-
-    transmission = (
-        nhtsa_data.get("TransmissionStyle")
-        if nhtsa_data else None
-    )
-
-    warnings = (
-        vehicle.get("warnings")
-        or data.get("warnings")
-        or []
-    )
-
-    if isinstance(warnings, str):
-        warnings = [warnings]
-
-    decode_status = (
-        vehicle.get("decodeStatus")
-        or data.get("decodeStatus")
-        or "unknown"
-    )
-
-    format_valid = vehicle.get("formatValid")
-
-    if not make and not manufacturer and not model:
-        if nhtsa_data:
-            make = nhtsa_data.get("Make")
-            manufacturer = make
-            model = nhtsa_data.get("Model")
-            year = nhtsa_data.get("ModelYear")
-
-        if not make and not manufacturer and not model:
-            return {
-                "status": "not_found",
-                "message": (
-                    "Не удалось определить автомобиль. "
-                    "Проверьте VIN или заполните данные вручную."
-                ),
-                "decode_status": decode_status,
-                "format_valid": format_valid,
-                "vinroku_status": (
-                    "error" if vinroku_error else "ok"
-                ),
-                "vinroku_error": vinroku_error,
-                "nhtsa_status": nhtsa_status,
-                "warnings": warnings,
-            }
-
-    engine_text = (
-        ", ".join(str(x) for x in engine_list)
-        if engine_list else None
-    )
-
-    partial = (
-        not model
-        or not year
-        or not engine_text
-    )
-
-    message = (
-        f"Автомобиль: {make or manufacturer or '—'}. "
-        f"Модель: {model or 'не определена'}. "
-        f"Год: {year or 'не определён'}. "
-        f"Двигатель: {engine_text or 'не определён'}."
-    )
-
-    if partial:
-        message += (
-            " Получена частичная расшифровка. "
-            "Некоторые характеристики требуют уточнения."
-        )
-    else:
-        message += " Основные характеристики определены."
-
-    if conflicts:
-        message += (
-            " Внимание: источники обнаружили расхождения "
-            "в характеристиках автомобиля."
+    except Exception:
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "Не удалось выполнить расширенную "
+                "расшифровку VIN/FRAME."
+            ),
         )
 
-    if nhtsa_status in ("unavailable", "http_error"):
-        message += (
-            " Дополнительный источник NHTSA временно недоступен."
+    if not isinstance(decoded, dict):
+        raise HTTPException(
+            status_code=502,
+            detail="Декодер вернул некорректный ответ.",
         )
 
-    return {
-        "status": "identified",
-        "message": message,
-        "make": make or manufacturer,
-        "manufacturer": manufacturer,
-        "model": model,
-        "year": year,
-        "model_code": (
-            vehicle.get("modelCode")
-            or catalog.get("modelCode")
-        ),
-        "engines": engine_list,
-        "drives": catalog.get("drives") or [],
-        "gearboxes": catalog.get("gearboxes") or [],
-        "country": country,
-        "body_class": body_class,
-        "fuel_type": fuel_type,
-        "transmission": transmission,
-        "accuracy": data.get("accuracy"),
-        "decode_status": decode_status,
-        "format_valid": format_valid,
-        "vinroku_status": (
-            "error" if vinroku_error else "ok"
-        ),
-        "vinroku_error": vinroku_error,
-        "nhtsa_status": nhtsa_status,
-        "source_conflicts": conflicts,
-        "warnings": warnings,
-        "input_type": req.kind,
-        "input": req.value.strip().upper(),
-    }
+    # Сохраняем исходный тип идентификатора,
+    # выбранный пользователем в интерфейсе.
+    decoded["input_type"] = req.kind
+
+    response = build_vehicle_response(
+        req,
+        decoded,
+    )
+
+    return response
 
 
 @app.get("/api/learning")
 def learning_status():
-    """
-    Статистика накопленной базы обучения
-    и последние примеры обратной связи.
-    """
     try:
         statistics = learning_stats()
         examples = recent_learning_examples(20)
