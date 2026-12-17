@@ -3,6 +3,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Literal
 import re
 import os
+import logging
+import time
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
@@ -42,6 +44,8 @@ from solocatalog import (
 from oem_lookup import extract_oem_candidates
 from part_intent import filter_oil_filter_results, select_oil_filter_oem_candidates
 
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -915,21 +919,27 @@ def health():
         "vin_decoder": "vinroku+nhtsa+extended_profile",
         "result_storage": "enabled",
         "part_selection": "enabled",
-        "compatibility_feedback": "enabled",
-        "learning": "enabled",
-    }
-
-
-@app.post("/api/search")
+        "compatibil@app.post("/api/search")
 def search(req: SearchRequest):
+    request_started = time.perf_counter()
+    logger.info(
+        "[search] request received: query_type=%s, vehicle_ref_present=%s, brands_count=%s",
+        req.query_type,
+        bool(req.vehicle_ref),
+        len(req.brands or []),
+    )
+
     query = req.query.strip()
 
     if len(query) < 2:
+        logger.warning("[search] rejected: query is shorter than 2 characters")
         raise HTTPException(
             status_code=422,
             detail="Введите минимум два символа.",
         )
 
+    stage_started = time.perf_counter()
+    logger.info("[search] stage=supplier_search started")
     if req.query_type in ("oem", "name"):
         results, mode = search_single_item(
             query,
@@ -948,13 +958,28 @@ def search(req: SearchRequest):
             req.year,
         )
         mode = "demo"
+    logger.info(
+        "[search] stage=supplier_search completed: mode=%s, results=%s, elapsed=%.3fs",
+        mode,
+        len(results),
+        time.perf_counter() - stage_started,
+    )
 
+    stage_started = time.perf_counter()
+    logger.info("[search] stage=preferences started")
     results = apply_preferences(
         results,
         req.brands,
         req.sort_by,
     )
+    logger.info(
+        "[search] stage=preferences completed: results=%s, elapsed=%.3fs",
+        len(results),
+        time.perf_counter() - stage_started,
+    )
 
+    stage_started = time.perf_counter()
+    logger.info("[search] stage=learning started")
     results = apply_learning_knowledge(
         results,
         vehicle_ref=req.vehicle_ref,
@@ -962,14 +987,28 @@ def search(req: SearchRequest):
         model=req.model,
         year=req.year,
     )
+    logger.info(
+        "[search] stage=learning completed: results=%s, elapsed=%.3fs",
+        len(results),
+        time.perf_counter() - stage_started,
+    )
 
+    stage_started = time.perf_counter()
+    logger.info("[search] stage=save_search started")
     search_id = save_search(
         req.query_type,
         query,
         req.make,
         len(results),
     )
+    logger.info(
+        "[search] stage=save_search completed: search_id=%s, elapsed=%.3fs",
+        search_id,
+        time.perf_counter() - stage_started,
+    )
 
+    stage_started = time.perf_counter()
+    logger.info("[search] stage=persist_results started")
     results = persist_search_results(
         results=results,
         query=query,
@@ -980,6 +1019,11 @@ def search(req: SearchRequest):
         model=req.model,
         year=req.year,
         supplier=mode.upper(),
+    )
+    logger.info(
+        "[search] stage=persist_results completed: results=%s, elapsed=%.3fs",
+        len(results),
+        time.perf_counter() - stage_started,
     )
 
     if mode in ("rossko", "solocatalog+rossko"):
@@ -1001,6 +1045,12 @@ def search(req: SearchRequest):
             "Цена, наличие и совместимость не подтверждены."
         )
 
+    logger.info(
+        "[search] request completed: mode=%s, results=%s, total_elapsed=%.3fs",
+        mode,
+        len(results),
+        time.perf_counter() - request_started,
+    )
     return {
         "mode": mode,
         "notice": notice,
@@ -1008,6 +1058,11 @@ def search(req: SearchRequest):
         "search_id": search_id,
         "sort_by": req.sort_by,
         "selected_brands": req.brands,
+        "results": results,
+    }
+
+
+elected_brands": req.brands,
         "results": results,
     }
 
