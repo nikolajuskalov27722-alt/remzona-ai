@@ -74,6 +74,12 @@ def extract_oem_candidates(payload):
                     "article": article,
                     "name": name,
                     "fitment_status": status,
+                    "original_name": normalized.get("originalname"),
+                    "match_type": normalized.get("matchtype"),
+                    "figure": normalized.get("figure"),
+                    "figure_number": normalized.get("figurenumber"),
+                    "callout": normalized.get("callout"),
+                    "quantity": normalized.get("quantity"),
                 })
 
             for key, value in node.items():
