@@ -39,7 +39,7 @@ from solocatalog import (
     SoloCatalogAPIError,
 )
 from oem_lookup import extract_oem_candidates
-from part_intent import filter_oil_filter_results
+from part_intent import filter_oil_filter_results, select_oil_filter_oem_candidates
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -174,10 +174,27 @@ def search_name_for_vehicle(query, vehicle_ref, make=None, model=None, year=None
             ),
         )
 
+    primary_candidates, related_catalog_parts, unclassified_catalog_parts = (
+        select_oil_filter_oem_candidates(candidates, query)
+    )
+    if not primary_candidates:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": (
+                    "SoloCatalog нашёл позиции узла масляного фильтра, "
+                    "но не смог однозначно определить сам фильтрующий элемент. "
+                    "Связанные компоненты не отправлены в ROSSKO как фильтры."
+                ),
+                "related_catalog_parts": related_catalog_parts,
+                "unclassified_catalog_parts": unclassified_catalog_parts,
+            },
+        )
+
     results = []
     seen = {}
     supplier_failures = 0
-    for candidate in candidates:
+    for candidate in primary_candidates:
         oem = candidate["article"]
         try:
             found = rossko.search(oem, query_type="oem")
@@ -213,13 +230,16 @@ def search_name_for_vehicle(query, vehicle_ref, make=None, model=None, year=None
             item["oem_lookup_figure_number"] = candidate.get("figure_number")
             item["oem_lookup_callout"] = candidate.get("callout")
             item["oem_lookup_quantity"] = candidate.get("quantity")
+            item["oem_lookup_component_role"] = candidate.get("catalog_component_role")
+            item["related_catalog_parts"] = related_catalog_parts
+            item["unclassified_catalog_parts"] = unclassified_catalog_parts
             item["oem_lookup_vehicle_ref"] = vehicle_ref
             item["fitment_verified"] = False
             item["fitment"] = "OEM найден в каталоге; применимость требует проверки"
             seen[key] = item
             results.append(item)
 
-    if supplier_failures == len(candidates) and not results:
+    if supplier_failures == len(primary_candidates) and not results:
         raise HTTPException(
             status_code=502,
             detail="ROSSKO не смог обработать ни один OEM, полученный от SoloCatalog.",
