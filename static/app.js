@@ -1026,6 +1026,17 @@ function getPartClassification(part) {
     };
   }
 
+  if (classification === "oem_cross") {
+    return {
+      key: "oem-cross",
+      label: "OEM-кросс автопроизводителя",
+      description:
+        label || source ||
+        "Номер автопроизводителя из кросс-списка; официальная замена не подтверждена.",
+      className: "classification-unknown"
+    };
+  }
+
   if (classification === "analog") {
     return {
       key: "analog",
@@ -1094,6 +1105,15 @@ function renderPart(parent, resultId, part, label) {
     `Наличие: ${part.availability || "не проверено"}`;
 
   section.append(headingRow, details);
+
+  if (part.part_category_check) {
+    appendText(
+      section,
+      "div",
+      "meta",
+      "Категория детали: " + part.part_category_check
+    );
+  }
 
   if (part.oem_reference) {
     appendText(
