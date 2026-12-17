@@ -102,6 +102,49 @@ def _check_diagnostic_token(token):
         )
 
 
+
+SOLOCATALOG_PAGE = """
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Диагностика SoloCatalog — Ремзона</title>
+<style>
+body{font-family:Arial,sans-serif;background:#111827;color:#f3f4f6;padding:16px;max-width:800px;margin:auto}
+input,button{box-sizing:border-box;width:100%;padding:13px;margin:7px 0;border-radius:8px;border:1px solid #475569;font-size:16px}
+input{background:#1f2937;color:white}button{background:#2563eb;color:white;border:0;font-weight:bold}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#030712;padding:12px;border-radius:8px;font-size:13px}
+</style>
+</head>
+<body>
+<h2>Диагностика SoloCatalog</h2>
+<p>Автоматический поиск OEM по VIN/FRAME и названию. Схемы и рисунки не загружаются.</p>
+<input id="token" type="password" placeholder="Диагностический токен">
+<input id="vehicle" autocomplete="off" placeholder="VIN или FRAME">
+<input id="query" autocomplete="off" placeholder="Название детали, например масляный фильтр">
+<button onclick="runSearch()">Найти OEM по автомобилю</button>
+<pre id="result">Здесь появится ответ каталога.</pre>
+<script>
+async function runSearch(){
+ const output=document.getElementById("result");
+ output.textContent="Выполняется автоматический поиск...";
+ try{
+  const response=await fetch("/api/diagnostics/solocatalog",{
+   method:"POST",
+   headers:{"Content-Type":"application/json","X-Diagnostic-Token":document.getElementById("token").value},
+   body:JSON.stringify({vehicle_ref:document.getElementById("vehicle").value,query:document.getElementById("query").value})
+  });
+  const data=await response.json();
+  output.textContent=JSON.stringify(data,null,2);
+ }catch(error){output.textContent="Ошибка соединения: "+error.message;}
+}
+</script>
+</body>
+</html>
+"""
+
+
 @router.get("/diagnostics/rossko", response_class=HTMLResponse)
 def rossko_diagnostic_page():
     return PAGE
@@ -191,3 +234,8 @@ def solocatalog_diagnostic_search(
             status_code=500,
             detail="Внутренняя ошибка диагностики SoloCatalog.",
         )
+
+
+@router.get("/diagnostics/solocatalog", response_class=HTMLResponse)
+def solocatalog_diagnostic_page():
+    return SOLOCATALOG_PAGE
