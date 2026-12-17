@@ -175,11 +175,13 @@ def search_name_for_vehicle(query, vehicle_ref, make=None, model=None, year=None
 
     results = []
     seen = set()
+    supplier_failures = 0
     for candidate in candidates:
         oem = candidate["article"]
         try:
             found = rossko.search(oem, query_type="oem")
-        except (ValueError, RosskoAPIError) as error:
+        except (ValueError, RosskoAPIError):
+            supplier_failures += 1
             continue
 
         for original in found:
@@ -202,6 +204,12 @@ def search_name_for_vehicle(query, vehicle_ref, make=None, model=None, year=None
             item["fitment_verified"] = False
             item["fitment"] = "OEM найден в каталоге; применимость требует проверки"
             results.append(item)
+
+    if supplier_failures == len(candidates) and not results:
+        raise HTTPException(
+            status_code=502,
+            detail="ROSSKO не смог обработать ни один OEM, полученный от SoloCatalog.",
+        )
 
     results = apply_part_intent(results, query)
     results = attach_vehicle_context(results, make, model, year)
@@ -845,12 +853,19 @@ def home():
 @app.get("/api/health")
 def health():
     configured = get_rossko_client() is not None
+    solocatalog_configured = get_solocatalog_client() is not None
 
     return {
         "status": "ok",
         "version": APP_VERSION,
         "mode": "configured" if configured else "demo",
         "rossko_configured": configured,
+        "solocatalog_configured": solocatalog_configured,
+        "automatic_oem_lookup": (
+            "ready_for_live_test"
+            if configured and solocatalog_configured
+            else "missing_credentials"
+        ),
         "live_supplier_search": "not_verified",
         "vin_decoder": "vinroku+nhtsa+extended_profile",
         "result_storage": "enabled",
@@ -1051,6 +1066,28 @@ def bulk_search(req: BulkRequest):
                         "status": "Нет результатов после фильтрации",
                         "searched_for": item,
                     })
+
+            except HTTPException as error:
+                detail = error.detail
+                errors.append({
+                    "query": item,
+                    "error": str(detail),
+                })
+                results.append({
+                    "name": "Ошибка автоматического подбора",
+                    "article": None,
+                    "brand": None,
+                    "price": None,
+                    "availability": "Не проверено",
+                    "stock_count": 0,
+                    "has_stock": False,
+                    "analogs": [],
+                    "fitment": "Не подтверждена",
+                    "fitment_verified": False,
+                    "status": "Ошибка SoloCatalog/ROSSKO",
+                    "searched_for": item,
+                    "error": str(detail),
+                })
 
             except (ValueError, RosskoAPIError) as error:
                 errors.append({
