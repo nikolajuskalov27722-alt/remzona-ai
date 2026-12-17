@@ -1346,6 +1346,10 @@ async function openHistorySearch(searchId, row) {
   row.dataset.loading = "true";
   row.setAttribute("aria-busy", "true");
 
+  const resultsPanel = $("results");
+  showNotice("Загружаю сохранённые результаты. Новый поиск не выполняется.");
+  resultsPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+
   try {
     const data = await requestJson(
       `/api/history/${encodeURIComponent(searchId)}/results`
@@ -1360,6 +1364,7 @@ async function openHistorySearch(searchId, row) {
   } finally {
     row.dataset.loading = "false";
     row.removeAttribute("aria-busy");
+    resultsPanel.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
 
@@ -1382,7 +1387,8 @@ async function loadHistory() {
     el.replaceChildren();
 
     items.forEach(item => {
-      const row = document.createElement("div");
+      const row = document.createElement("button");
+      row.type = "button";
       row.className = "history-item";
 
       const date = item.created_at
@@ -1394,18 +1400,9 @@ async function loadHistory() {
         `${item.query || ""} · записей: ${item.result_count ?? 0}`;
 
       if (item.result_count > 0) {
-        row.setAttribute("role", "button");
-        row.setAttribute("tabindex", "0");
         row.setAttribute("aria-label", `Открыть сохранённые результаты: ${item.query || "поиск"}`);
-        row.title = "Нажмите, чтобы открыть сохранённые результаты без нового запроса к поставщику";
-        row.style.cursor = "pointer";
+        row.title = "Открыть сохранённые результаты без нового запроса к поставщику";
         row.addEventListener("click", () => openHistorySearch(item.id, row));
-        row.addEventListener("keydown", event => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            openHistorySearch(item.id, row);
-          }
-        });
       }
 
       el.appendChild(row);
