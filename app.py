@@ -44,7 +44,7 @@ from oem_lookup import extract_oem_candidates
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-APP_VERSION = "0.8.5"
+APP_VERSION = "0.8.6"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
@@ -199,17 +199,21 @@ def search_name_for_vehicle(query, vehicle_ref, make=None, model=None, year=None
             item["oem_lookup_fitment_status"] = candidate.get("fitment_status")
             item["oem_lookup_name"] = candidate.get("name")
             item["oem_lookup_vehicle_ref"] = vehicle_ref
-            item["fitment_verified"] = (
-                candidate.get("fitment_status") == "vin-confirmed"
-            )
-            if item["fitment_verified"]:
-                item["fitment"] = "VIN-подтверждение из каталога SoloCatalog"
-            else:
-                item["fitment"] = "OEM найден в каталоге; применимость требует проверки"
+            item["fitment_verified"] = False
+            item["fitment"] = "OEM найден в каталоге; применимость требует проверки"
             results.append(item)
 
     results = apply_part_intent(results, query)
     results = attach_vehicle_context(results, make, model, year)
+    for item in results:
+        candidate_status = item.get("oem_lookup_fitment_status")
+        same_oem = (
+            str(item.get("article") or "").strip().casefold()
+            == str(item.get("oem_reference") or "").strip().casefold()
+        )
+        if same_oem and candidate_status == "vin-confirmed":
+            item["fitment_verified"] = True
+            item["fitment"] = "OEM-позиция подтверждена по VIN каталогом SoloCatalog"
     return results, "solocatalog+rossko"
 
 
@@ -926,10 +930,10 @@ def search(req: SearchRequest):
                 if mode == "solocatalog+rossko"
                 else "Результаты получены от ROSSKO. "
             )
-            "Фильтрация стороны и типа детали выполняется "
-            "по доступным описаниям. "
-            "Обучающие сведения не заменяют проверку "
-            "совместимости к конкретному автомобилю."
+            + "Фильтрация стороны и типа детали выполняется "
+            + "по доступным описаниям. "
+            + "Обучающие сведения не заменяют проверку "
+            + "совместимости к конкретному автомобилю."
         )
     else:
         notice = (
