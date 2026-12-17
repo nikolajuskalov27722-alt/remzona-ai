@@ -174,7 +174,7 @@ def search_name_for_vehicle(query, vehicle_ref, make=None, model=None, year=None
         )
 
     results = []
-    seen = set()
+    seen = {}
     supplier_failures = 0
     for candidate in candidates:
         oem = candidate["article"]
