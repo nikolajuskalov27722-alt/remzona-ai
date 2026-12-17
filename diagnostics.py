@@ -1,4 +1,3 @@
-
 import hmac
 import os
 
@@ -7,6 +6,11 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from rossko import RosskoClient, RosskoNotConfigured, RosskoAPIError
+from solocatalog import (
+    SoloCatalogClient,
+    SoloCatalogNotConfigured,
+    SoloCatalogAPIError,
+)
 
 
 router = APIRouter()
@@ -15,6 +19,11 @@ router = APIRouter()
 class RosskoDiagnosticRequest(BaseModel):
     query: str = Field(min_length=2, max_length=120)
     query_type: str = Field(default="oem")
+
+
+class SoloCatalogDiagnosticRequest(BaseModel):
+    vehicle_ref: str = Field(min_length=5, max_length=40)
+    query: str = Field(min_length=2, max_length=80)
 
 
 PAGE = """
@@ -74,6 +83,25 @@ async function runSearch(){
 """
 
 
+def _check_diagnostic_token(token):
+    expected_token = os.getenv("SOLOCATALOG_DIAGNOSTIC_TOKEN")
+
+    if not expected_token:
+        raise HTTPException(
+            status_code=503,
+            detail="Диагностический токен не настроен в Render.",
+        )
+
+    if (
+        not token
+        or not hmac.compare_digest(token, expected_token)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Доступ запрещён.",
+        )
+
+
 @router.get("/diagnostics/rossko", response_class=HTMLResponse)
 def rossko_diagnostic_page():
     return PAGE
@@ -87,25 +115,7 @@ def rossko_diagnostic_search(
         alias="X-Diagnostic-Token",
     ),
 ):
-    expected_token = os.getenv("SOLOCATALOG_DIAGNOSTIC_TOKEN")
-
-    if not expected_token:
-        raise HTTPException(
-            status_code=503,
-            detail="Диагностический токен не настроен в Render.",
-        )
-
-    if (
-        not x_diagnostic_token
-        or not hmac.compare_digest(
-            x_diagnostic_token,
-            expected_token,
-        )
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail="Доступ запрещён.",
-        )
+    _check_diagnostic_token(x_diagnostic_token)
 
     try:
         client = RosskoClient.from_env()
@@ -136,6 +146,48 @@ def rossko_diagnostic_search(
     except Exception:
         raise HTTPException(
             status_code=500,
-            detail="Внутренняя ошибка диагностики ROSSKO.",
+            detail="Внутренняя ошибка диагностики.",
         )
 
+
+@router.post("/api/diagnostics/solocatalog")
+def solocatalog_diagnostic_search(
+    request: SoloCatalogDiagnosticRequest,
+    x_diagnostic_token: str | None = Header(
+        default=None,
+        alias="X-Diagnostic-Token",
+    ),
+):
+    _check_diagnostic_token(x_diagnostic_token)
+
+    try:
+        client = SoloCatalogClient.from_env()
+        return client.search_parts(
+            request.vehicle_ref,
+            request.query,
+            lang="ru",
+        )
+
+    except SoloCatalogNotConfigured:
+        raise HTTPException(
+            status_code=503,
+            detail="Ключ SoloCatalog не настроен.",
+        )
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        )
+    except SoloCatalogAPIError as error:
+        raise HTTPException(
+            status_code=error.status_code or 502,
+            detail={
+                "message": str(error),
+                "quota": error.quota,
+            },
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Внутренняя ошибка диагностики SoloCatalog.",
+        )
