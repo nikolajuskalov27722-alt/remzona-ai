@@ -55,6 +55,62 @@ class RosskoClassificationTests(unittest.TestCase):
         self.assertFalse(cross["fitment_verified"])
         self.assertIn("официальная замена", cross["classification_reason"])
 
+    def test_toyota_previous_version_relationship_uses_catalog_evidence(self):
+        result = self.client._normalize_part(
+            {
+                "partnumber": "04152-31090",
+                "brand": "Toyota",
+                "name": "Фильтр масляный (вставка)",
+                "crosses": {
+                    "Part": [
+                        {
+                            "partnumber": "04152-31110",
+                            "brand": "Toyota",
+                            "name": "Фильтр масляный (вставка)",
+                        },
+                        {
+                            "partnumber": "04152-YZZA1",
+                            "brand": "Toyota",
+                            "name": "Фильтр масляный (вставка)",
+                        },
+                    ]
+                },
+            },
+            "04152-31090",
+            "oem",
+        )
+
+        by_article = {item["article"]: item for item in result["analogs"]}
+        for article in ("04152-31110", "04152-YZZA1"):
+            cross = by_article[article]
+            self.assertEqual(cross["classification"], "oem_cross")
+            self.assertEqual(
+                cross["classification_label"],
+                "OEM-кросс с подтверждённой связью Toyota",
+            )
+            self.assertEqual(
+                cross["oem_relationship_status"],
+                "manufacturer_previous_version",
+            )
+            self.assertEqual(
+                cross["oem_relationship_target_article"],
+                "04152-YZZA1",
+            )
+            self.assertFalse(cross["fitment_verified"])
+            self.assertIn("не подтверждает применимость", cross["classification_reason"])
+
+    def test_toyota_previous_version_evidence_does_not_apply_to_other_brands(self):
+        result = self.client._normalize_analog(
+            {
+                "partnumber": "04152-YZZA1",
+                "brand": "Aftermarket Brand",
+                "name": "Oil filter",
+            },
+            oem_reference="04152-31090",
+        )
+        self.assertEqual(result["classification"], "analog")
+        self.assertNotIn("oem_relationship_status", result)
+
     def test_aftermarket_cross_remains_analog(self):
         result = self.client._normalize_part(
             {
