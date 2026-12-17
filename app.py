@@ -919,7 +919,12 @@ def health():
         "vin_decoder": "vinroku+nhtsa+extended_profile",
         "result_storage": "enabled",
         "part_selection": "enabled",
-        "compatibil@app.post("/api/search")
+        "compatibility_feedback": "enabled",
+        "learning": "enabled",
+    }
+
+
+@app.post("/api/search")
 def search(req: SearchRequest):
     request_started = time.perf_counter()
     logger.info(
@@ -1058,11 +1063,6 @@ def search(req: SearchRequest):
         "search_id": search_id,
         "sort_by": req.sort_by,
         "selected_brands": req.brands,
-        "results": results,
-    }
-
-
-elected_brands": req.brands,
         "results": results,
     }
 
