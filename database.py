@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import re
+import os
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -33,7 +34,65 @@ def normalize_article(value):
     return re.sub(r"[^a-zA-Z0-9]", "", str(value)).upper()
 
 
+class _PostgresCursor:
+    """Совместимость с sqlite cursor.lastrowid."""
+
+    def __init__(self, cursor, lastrowid=None):
+        self._cursor = cursor
+        self.lastrowid = lastrowid
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
+
+class _PostgresConnection:
+    """Адаптер SQL для сохранения общего кода SQLite/PostgreSQL."""
+
+    def __init__(self, connection):
+        self._connection = connection
+
+    def __enter__(self):
+        self._connection.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return self._connection.__exit__(exc_type, exc_value, traceback)
+
+    def execute(self, sql, params=()):
+        sql = sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+        sql = re.sub(r"\b(search_id|search_result_id) INTEGER\b", r"\1 BIGINT", sql)
+        sql = sql.replace("?", "%s")
+
+        is_insert = bool(re.match(r"\s*INSERT\s+INTO\b", sql, re.IGNORECASE))
+        if is_insert and "RETURNING" not in sql.upper():
+            sql = sql.rstrip().rstrip(";") + " RETURNING id"
+
+        cursor = self._connection.execute(sql, params)
+        if is_insert:
+            row = cursor.fetchone()
+            return _PostgresCursor(cursor, row["id"] if row else None)
+        return cursor
+
+    def close(self):
+        return self._connection.close()
+
+
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+USE_POSTGRES = bool(DATABASE_URL)
+
+
 def connect():
+    if USE_POSTGRES:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        connection = psycopg.connect(
+            DATABASE_URL,
+            row_factory=dict_row,
+            connect_timeout=10,
+        )
+        return _PostgresConnection(connection)
+
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -42,6 +101,9 @@ def connect():
 
 def init_db():
     with connect() as db:
+        if not USE_POSTGRES:
+            db.execute("PRAGMA foreign_keys = ON")
+
         # Старая история поиска.
         db.execute("""
             CREATE TABLE IF NOT EXISTS searches (
