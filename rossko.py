@@ -260,13 +260,66 @@ def normalize_query_type(query_type):
     return "unknown"
 
 
+AUTOMAKER_BRANDS = {
+    "acura", "alfa romeo", "aston martin", "audi", "bentley", "bmw",
+    "buick", "cadillac", "changan", "chery", "chevrolet", "chrysler",
+    "citroen", "dacia", "daewoo", "daihatsu", "dodge", "dongfeng",
+    "ds", "faw", "fiat", "ford", "geely", "genesis", "gmc", "great wall",
+    "haval", "hino", "honda", "hyundai", "infiniti", "isuzu", "iveco",
+    "jac", "jaguar", "jeep", "kia", "lada", "lamborghini", "land rover",
+    "lexus", "lincoln", "mahindra", "マツダ", "maserati", "mazda",
+    "mercedes-benz", "mercedes benz", "mg", "mini", "mitsubishi", "nissan",
+    "opel", "peugeot", "polestar", "pontiac", "porsche", "ram", "renault",
+    "rivian", "rover", "saab", "scion", "seat", "skoda", "smart", "subaru",
+    "suzuki", "tesla", "toyota", "volkswagen", "volvo", "vw", "зиc",
+    "газ", "уаз",
+}
+
+
+def normalize_brand(brand):
+    return " ".join(str(brand or "").strip().casefold().replace("ё", "е").split())
+
+
+def is_automaker(brand):
+    return normalize_brand(brand) in AUTOMAKER_BRANDS
+
+
+def original_classification(brand):
+    return {
+        "classification": "original",
+        "classification_label": "Оригинал OEM",
+        "classification_reason": (
+            "Артикул ROSSKO совпадает с запрошенным OEM, "
+            "а бренд распознан как автопроизводитель."
+        ),
+        "classification_source": "ROSSKO exact OEM + automaker brand",
+        "is_original": True,
+        "manufacturer_type": "automaker",
+    }
+
+
+def automaker_cross_classification():
+    return {
+        "classification": "oem_cross",
+        "classification_label": "OEM-кросс автопроизводителя",
+        "classification_reason": (
+            "Кросс-номер выпущен автопроизводителем, но ROSSKO "
+            "не предоставил подтверждение, что это официальная замена "
+            "исходного OEM или что деталь подходит конкретному автомобилю."
+        ),
+        "classification_source": "ROSSKO cross reference",
+        "is_original": False,
+        "manufacturer_type": "automaker",
+    }
+
+
 def unknown_classification():
     return {
         "classification": "unknown",
         "classification_label": "Не определено",
         "classification_reason": (
-            "Нет подтверждённых данных о том, "
-            "что производитель является автопроизводителем."
+            "Производитель не распознан как автопроизводитель "
+            "или недостаточно данных для классификации."
         ),
         "classification_source": None,
         "is_original": None,
@@ -750,9 +803,10 @@ class RosskoClient:
 
         }
 
-        result.update(
-            analog_classification()
-        )
+        if is_automaker(result.get("brand")):
+            result.update(automaker_cross_classification())
+        else:
+            result.update(analog_classification())
 
         return result
 
@@ -877,11 +931,17 @@ class RosskoClient:
 
         }
 
-        # Основная позиция не становится оригиналом
-        # только потому, что ROSSKO вернул её первой.
-        result.update(
-            unknown_classification()
+        # Оригинал подтверждаем только при точном совпадении
+        # артикула с OEM-запросом и распознанном автопроизводителе.
+        exact_oem = (
+            normalized_query_type == "oem"
+            and normalize_brand(result.get("article"))
+            == normalize_brand(query)
         )
+        if exact_oem and is_automaker(result.get("brand")):
+            result.update(original_classification(result.get("brand")))
+        else:
+            result.update(unknown_classification())
 
         return result
 
