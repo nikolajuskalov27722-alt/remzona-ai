@@ -207,6 +207,12 @@ def search_name_for_vehicle(query, vehicle_ref, make=None, model=None, year=None
             item["oem_lookup_source"] = "SoloCatalog"
             item["oem_lookup_fitment_status"] = candidate.get("fitment_status")
             item["oem_lookup_name"] = candidate.get("name")
+            item["oem_lookup_original_name"] = candidate.get("original_name")
+            item["oem_lookup_match_type"] = candidate.get("match_type")
+            item["oem_lookup_figure"] = candidate.get("figure")
+            item["oem_lookup_figure_number"] = candidate.get("figure_number")
+            item["oem_lookup_callout"] = candidate.get("callout")
+            item["oem_lookup_quantity"] = candidate.get("quantity")
             item["oem_lookup_vehicle_ref"] = vehicle_ref
             item["fitment_verified"] = False
             item["fitment"] = "OEM найден в каталоге; применимость требует проверки"
