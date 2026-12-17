@@ -39,12 +39,13 @@ from solocatalog import (
     SoloCatalogAPIError,
 )
 from oem_lookup import extract_oem_candidates
+from part_intent import filter_oil_filter_results
 
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-APP_VERSION = "0.8.6"
+APP_VERSION = "0.8.7"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
@@ -354,6 +355,7 @@ def get_main_part_text(item):
 
 
 def apply_part_intent(results, query):
+    results = filter_oil_filter_results(results, query)
     requested_side = detect_side(query)
     requested_brake_type = detect_brake_type(query)
 
