@@ -1280,6 +1280,43 @@ function renderResults(data) {
       card.appendChild(emptyAnalogs);
     }
 
+    if (index === 0 && Array.isArray(item.related_catalog_parts) && item.related_catalog_parts.length) {
+      const relatedTitle = document.createElement("h4");
+      relatedTitle.className = "analog-title";
+      relatedTitle.textContent = "СВЯЗАННЫЕ КОМПОНЕНТЫ КАТАЛОГА";
+
+      const relatedSubtitle = document.createElement("p");
+      relatedSubtitle.className = "analog-subtitle";
+      relatedSubtitle.textContent =
+        "Это крышки, пробки, уплотнения и другие части узла. Они не искались в ROSSKO как масляные фильтры.";
+
+      const relatedList = document.createElement("div");
+      item.related_catalog_parts.forEach((part) => {
+        const row = document.createElement("div");
+        row.className = "meta";
+
+        const label = document.createElement("span");
+        label.textContent =
+          `${part.article || "—"} · ${part.name || part.original_name || "Компонент узла"}`;
+
+        const chooseButton = document.createElement("button");
+        chooseButton.type = "button";
+        chooseButton.className = "secondary";
+        chooseButton.textContent = "Подставить OEM для отдельного поиска";
+        chooseButton.addEventListener("click", () => {
+          $("kind").value = "oem";
+          $("query").value = part.article || "";
+          $("query").focus();
+          showNotice("OEM подставлен. Для отдельного поиска нажмите «Найти запчасть».");
+        });
+
+        row.append(label, chooseButton);
+        relatedList.appendChild(row);
+      });
+
+      card.append(relatedTitle, relatedSubtitle, relatedList);
+    }
+
     out.appendChild(card);
   });
 }
