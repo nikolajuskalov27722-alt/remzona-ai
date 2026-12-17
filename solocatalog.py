@@ -84,7 +84,7 @@ class SoloCatalogClient:
                 "Authorization": f"Bearer {self.api_key}",
                 "Accept": "application/json",
                 "Content-Type": "application/json",
-                "User-Agent": "RemzonaAI/0.8.6",
+                "User-Agent": "RemzonaAI/0.8.7",
             },
             method="POST",
         )
