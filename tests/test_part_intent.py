@@ -179,6 +179,45 @@ class OilFilterIntentTests(unittest.TestCase):
             [ENGINE_OIL_FILTER, ENGINE_OIL_FILTER, ENGINE_OIL_FILTER],
         )
 
+    def test_oem_only_search_infers_engine_filter_category_from_result_and_analogs(self):
+        rows = [{
+            "article": "04152-31090",
+            "name": "Фильтр масляный (вставка)",
+            "oem_lookup_name": "Комплект элемента масляного фильтра",
+            "oem_lookup_original_name": "ELEMENT KIT, OIL FILTER",
+            "analogs": [
+                {"article": "11-2132", "name": "Вставка фильтра масляного"},
+                {"article": "ELH4451", "name": "Фильтр масляный вставка"},
+                {"article": "LO-123", "name": "Фильтр масляный (картридж)"},
+                {"article": "35330-33050", "name": "Фильтр АКПП"},
+            ],
+        }]
+        filtered = filter_oil_filter_results(rows, "04152-31090")
+        self.assertEqual(len(filtered), 1)
+        self.assertEqual(filtered[0]["part_category"], ENGINE_OIL_FILTER)
+        self.assertIn("соответствует", filtered[0]["part_category_check"])
+        self.assertEqual(
+            [row["article"] for row in filtered[0]["analogs"]],
+            ["11-2132", "ELH4451", "LO-123"],
+        )
+        for analog in filtered[0]["analogs"]:
+            self.assertEqual(analog["part_category"], ENGINE_OIL_FILTER)
+            self.assertIn("соответствует", analog["part_category_check"])
+
+    def test_oem_only_search_uses_catalog_name_when_supplier_name_is_ambiguous(self):
+        rows = [{
+            "article": "04152-31090",
+            "name": "Фильтр",
+            "oem_lookup_name": "Комплект элемента масляного фильтра",
+            "oem_lookup_original_name": "ELEMENT KIT, OIL FILTER",
+            "analogs": [
+                {"article": "LO-123", "name": "Фильтр масляный (картридж)"},
+            ],
+        }]
+        filtered = filter_oil_filter_results(rows, "04152-31090")
+        self.assertEqual(filtered[0]["part_category"], ENGINE_OIL_FILTER)
+        self.assertEqual(filtered[0]["analogs"][0]["part_category"], ENGINE_OIL_FILTER)
+
     def test_keeps_unknown_description_but_marks_for_review(self):
         rows = [{"article": "X-1", "name": "Фильтр"}]
         filtered = filter_oil_filter_results(rows, "Масляный фильтр двигателя")
