@@ -192,17 +192,24 @@ def search_name_for_vehicle(query, vehicle_ref, make=None, model=None, year=None
                 str(item.get("brand") or "").strip().casefold(),
                 str(item.get("article") or "").strip().casefold(),
             )
-            if not key[1] or key in seen:
+            if not key[1]:
                 continue
-            seen.add(key)
+            if key in seen:
+                existing = seen[key]
+                references = existing.setdefault("oem_references", [])
+                if oem not in references:
+                    references.append(oem)
+                continue
             item["searched_for"] = query
             item["oem_reference"] = oem
+            item["oem_references"] = [oem]
             item["oem_lookup_source"] = "SoloCatalog"
             item["oem_lookup_fitment_status"] = candidate.get("fitment_status")
             item["oem_lookup_name"] = candidate.get("name")
             item["oem_lookup_vehicle_ref"] = vehicle_ref
             item["fitment_verified"] = False
             item["fitment"] = "OEM найден в каталоге; применимость требует проверки"
+            seen[key] = item
             results.append(item)
 
     if supplier_failures == len(candidates) and not results:
