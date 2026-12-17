@@ -342,6 +342,61 @@ def analog_classification():
     }
 
 
+
+# ---------------------------------------------------------
+# VERIFIED OEM RELATIONSHIP EVIDENCE
+# ---------------------------------------------------------
+
+TOYOTA_04152_PREVIOUS_VERSION_EVIDENCE = {
+    "target_article": "04152-YZZA1",
+    "previous_versions": ("04152-31090", "04152-31110"),
+    "source": "Каталог Genuine Toyota — Previous Version(s)",
+    "source_url": (
+        "https://autoparts.parkwaytoyota.com/products/product/"
+        "replaceable-element-oil-filter-04152yzza1"
+    ),
+}
+
+
+def apply_oem_relationship_evidence(result, oem_reference=None):
+    """Attach narrowly scoped Toyota catalogue evidence without asserting VIN fitment."""
+    evidence = TOYOTA_04152_PREVIOUS_VERSION_EVIDENCE
+    target = evidence["target_article"]
+    previous_versions = set(evidence["previous_versions"])
+    article = str(result.get("article") or "").strip().upper()
+    reference = str(oem_reference or "").strip().upper()
+
+    if normalize_brand(result.get("brand")) != "toyota":
+        return result
+    if article not in previous_versions | {target}:
+        return result
+    if reference not in previous_versions | {target}:
+        return result
+    if article == reference:
+        return result
+
+    result.update({
+        "classification": "oem_cross",
+        "classification_label": "OEM-кросс с подтверждённой связью Toyota",
+        "classification_reason": (
+            f"Каталог Genuine Toyota для {target} указывает Previous Version(s): "
+            f"{', '.join(evidence['previous_versions'])}. Это подтверждает "
+            "каталожную связь указанных OEM-номеров, но не подтверждает "
+            "применимость к конкретному VIN."
+        ),
+        "classification_source": evidence["source"],
+        "oem_relationship_status": "manufacturer_previous_version",
+        "oem_relationship_target_article": target,
+        "oem_relationship_related_articles": list(evidence["previous_versions"]),
+        "oem_relationship_source_url": evidence["source_url"],
+        "is_original": False,
+        "manufacturer_type": "automaker",
+        "fitment_verified": False,
+        "fitment": "Совместимость с конкретным автомобилем требует проверки",
+    })
+    return result
+
+
 # ---------------------------------------------------------
 # ROSSKO CLIENT
 # ---------------------------------------------------------
@@ -808,6 +863,10 @@ class RosskoClient:
         else:
             result.update(analog_classification())
 
+        apply_oem_relationship_evidence(
+            result,
+            oem_reference=oem_reference,
+        )
         return result
 
     # -----------------------------------------------------
