@@ -596,6 +596,13 @@ async function identifyVehicle() {
     return;
   }
 
+  saveAndRefreshFieldHistory(
+    "vehicle",
+    value,
+    "vehicleHistory",
+    "vehicleValue"
+  );
+
   clearVehicleProfile();
 
   btn.disabled = true;
@@ -615,13 +622,6 @@ async function identifyVehicle() {
         data.message || "Автомобиль не определён.";
       return;
     }
-
-    saveAndRefreshFieldHistory(
-      "vehicle",
-      value,
-      "vehicleHistory",
-      "vehicleValue"
-    );
 
     if (data.make) {
       const makeSelect = $("make");
@@ -705,6 +705,13 @@ async function runSearch() {
     return;
   }
 
+  saveAndRefreshFieldHistory(
+    query_type,
+    query,
+    "queryHistory",
+    "query"
+  );
+
   btn.disabled = true;
   btn.textContent = "Ищем…";
 
@@ -723,12 +730,6 @@ async function runSearch() {
     });
 
     renderResults(data);
-    saveAndRefreshFieldHistory(
-      query_type,
-      query,
-      "queryHistory",
-      "query"
-    );
     await loadHistory();
 
   } catch (error) {
