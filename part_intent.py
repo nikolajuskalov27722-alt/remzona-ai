@@ -46,19 +46,19 @@ def classify_oil_filter_component(name=None, original_name=None):
     value = value.casefold().replace("ё", "е")
 
     related = re.search(
-        r"\\b(?:cap|cap assy|cover|plug|drain plug|gasket|o-ring|oring|seal)\\b|"
-        r"крышк\\w*|сливн\\w*\\s+пробк\\w*|пробк\\w*|"
-        r"прокладк\\w*|уплотнител\\w*|кольц\\w*",
+        r"\b(?:cap|cap assy|cover|plug|drain plug|gasket|o-ring|oring|seal)\b|"
+        r"крышк\w*|сливн\w*\s+пробк\w*|пробк\w*|"
+        r"прокладк\w*|уплотнител\w*|кольц\w*",
         value,
     )
     if related:
         return RELATED_COMPONENT
 
     element = re.search(
-        r"\\belement(?:\\s+kit)?\\b|\\bfilter element\\b|"
-        r"фильтрующ\\w*\\s+элемент\\w*|"
-        r"элемент\\w*.{0,45}маслян\\w*\\s+фильтр|"
-        r"маслян\\w*\\s+фильтр.{0,45}элемент\\w*",
+        r"\belement(?:\s+kit)?\b|\bfilter element\b|"
+        r"фильтрующ\w*\s+элемент\w*|"
+        r"элемент\w*.{0,45}маслян\w*\s+фильтр|"
+        r"маслян\w*\s+фильтр.{0,45}элемент\w*",
         value,
     )
     if element:
