@@ -12,7 +12,7 @@ def classify_oil_filter_intent(text):
     # Do not interpret an explicit negation ("не фильтр АКПП")
     # as a transmission-filter request.
     transmission_text = re.sub(
-        r"не\\s+(?:фильтр\\s+)?(?:акпп|мкпп|кпп|вариатор|трансмисс\\w*|atf|cvt|dct|dsg)",
+        r"не\s+(?:фильтр\\s+)?(?:акпп|мкпп|кпп|вариатор|трансмисс\w*|atf|cvt|dct|dsg)",
         "",
         value,
     )
