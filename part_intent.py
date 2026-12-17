@@ -34,6 +34,66 @@ def classify_oil_filter_intent(text):
     return UNKNOWN_PART_CATEGORY
 
 
+
+FILTER_ELEMENT = "filter_element"
+RELATED_COMPONENT = "related_component"
+UNKNOWN_COMPONENT = "unknown"
+
+
+def classify_oil_filter_component(name=None, original_name=None):
+    """Classify a catalogue row by its role in an oil-filter assembly."""
+    value = " ".join(str(item or "") for item in (name, original_name))
+    value = value.casefold().replace("ё", "е")
+
+    related = re.search(
+        r"\\b(?:cap|cap assy|cover|plug|drain plug|gasket|o-ring|oring|seal)\\b|"
+        r"крышк\\w*|сливн\\w*\\s+пробк\\w*|пробк\\w*|"
+        r"прокладк\\w*|уплотнител\\w*|кольц\\w*",
+        value,
+    )
+    if related:
+        return RELATED_COMPONENT
+
+    element = re.search(
+        r"\\belement(?:\\s+kit)?\\b|\\bfilter element\\b|"
+        r"фильтрующ\\w*\\s+элемент\\w*|"
+        r"элемент\\w*.{0,45}маслян\\w*\\s+фильтр|"
+        r"маслян\\w*\\s+фильтр.{0,45}элемент\\w*",
+        value,
+    )
+    if element:
+        return FILTER_ELEMENT
+
+    return UNKNOWN_COMPONENT
+
+
+def select_oil_filter_oem_candidates(candidates, query):
+    """
+    Return (primary, related, unclassified). For an explicit engine-oil-filter
+    request, only positively identified filter elements may be sent to ROSSKO.
+    Other query categories retain their existing candidate behavior.
+    """
+    if classify_oil_filter_intent(query) != ENGINE_OIL_FILTER:
+        return list(candidates or []), [], []
+
+    primary, related, unclassified = [], [], []
+    for candidate in candidates or []:
+        if not isinstance(candidate, dict):
+            continue
+        item = dict(candidate)
+        role = classify_oil_filter_component(
+            item.get("name"), item.get("original_name")
+        )
+        item["catalog_component_role"] = role
+        if role == FILTER_ELEMENT:
+            primary.append(item)
+        elif role == RELATED_COMPONENT:
+            related.append(item)
+        else:
+            unclassified.append(item)
+    return primary, related, unclassified
+
+
 def filter_oil_filter_results(results, query):
     requested = classify_oil_filter_intent(query)
     if requested not in {ENGINE_OIL_FILTER, TRANSMISSION_OIL_FILTER}:
