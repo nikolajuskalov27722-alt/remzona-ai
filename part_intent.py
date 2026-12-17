@@ -9,11 +9,18 @@ UNKNOWN_PART_CATEGORY = "unknown"
 
 def classify_oil_filter_intent(text):
     value = str(text or "").casefold().replace("ё", "е")
+    # Do not interpret an explicit negation ("не фильтр АКПП")
+    # as a transmission-filter request.
+    transmission_text = re.sub(
+        r"не\\s+(?:фильтр\\s+)?(?:акпп|мкпп|кпп|вариатор|трансмисс\\w*|atf|cvt|dct|dsg)",
+        "",
+        value,
+    )
     transmission = bool(re.search(
         r"акпп|мкпп|кпп|вариатор|трансмисс|трансмиссион|"
         r"коробк\w* передач|atf|\bcvt\b|\bdct\b|\bdsg\b|"
         r"automatic transmission|transmission filter|gearbox",
-        value,
+        transmission_text,
     ))
     engine = bool(re.search(
         r"двс|двигател\w*|моторн\w*|engine|"
