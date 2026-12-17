@@ -79,8 +79,11 @@ button:disabled{opacity:.55;cursor:wait}
 .feedback-status.status-no{background:var(--red-soft);color:#ffc2c8;border:1px solid #a94350}
 .feedback-status.status-unknown{background:var(--yellow-soft);color:#ffe5a0;border:1px solid #94732d}
 .action-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.history-item{padding:9px 0;border-bottom:1px solid var(--line);font-size:12px;color:#c1cde0}
+.history-item{display:block;width:100%;padding:11px 9px;border:0;border-bottom:1px solid var(--line);border-radius:7px;background:transparent;text-align:left;font:inherit;font-size:12px;color:#c1cde0;cursor:pointer}
 .history-item:last-child{border:0}
+.history-item:focus-visible{outline:2px solid #7daeff;outline-offset:2px;background:#17263a}
+.history-item[aria-busy="true"]{opacity:.65;cursor:wait}
+#results{scroll-margin-top:16px}
 .field-history{display:flex;flex-direction:column;gap:6px;margin-top:6px;padding:7px;background:#0d1829;border:1px solid #344963;border-radius:11px}
 .field-history-option{width:100%;min-height:40px;margin:0;padding:8px 10px;text-align:left;background:#1b2b43;color:#dce8fa;border:1px solid #304762;border-radius:8px;font-size:13px;font-weight:500;overflow-wrap:anywhere}
 .field-history-option:active{background:#2d4c74}
