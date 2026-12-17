@@ -97,10 +97,8 @@ def select_oil_filter_oem_candidates(candidates, query):
 
 def filter_oil_filter_results(results, query):
     requested = classify_oil_filter_intent(query)
-    if requested not in {ENGINE_OIL_FILTER, TRANSMISSION_OIL_FILTER}:
-        return results
-
     output = []
+
     for original in results:
         if not isinstance(original, dict):
             continue
@@ -110,21 +108,36 @@ def filter_oil_filter_results(results, query):
             item.get("article"),
             item.get("brand"),
             item.get("description"),
+            item.get("oem_lookup_name"),
+            item.get("oem_lookup_original_name"),
         ]
         for stock in item.get("stocks") or []:
             if isinstance(stock, dict):
                 text_parts.extend([stock.get("description"), stock.get("extra")])
-        found = classify_oil_filter_intent(" ".join(
+
+        main_text = " ".join(
             str(value) for value in text_parts if value is not None
-        ))
-        if found != UNKNOWN_PART_CATEGORY and found != requested:
+        )
+        found = classify_oil_filter_intent(main_text)
+
+        # OEM-only searches have no part description in the query. In that
+        # case, infer the requested category only from an explicit result or
+        # catalogue description, never from the article number or brand.
+        effective_intent = requested
+        if effective_intent == UNKNOWN_PART_CATEGORY:
+            effective_intent = found
+        if effective_intent not in {ENGINE_OIL_FILTER, TRANSMISSION_OIL_FILTER}:
+            output.append(item)
+            continue
+
+        if found != UNKNOWN_PART_CATEGORY and found != effective_intent:
             continue
 
         item["part_category"] = found
-        item["part_category_intent"] = requested
+        item["part_category_intent"] = effective_intent
         item["part_category_check"] = (
             "Категория соответствует типу запрошенной детали."
-            if found == requested
+            if found == effective_intent
             else "Категория детали не определена по описанию; требуется проверка."
         )
 
@@ -140,13 +153,16 @@ def filter_oil_filter_results(results, query):
                     for key in ("name", "article", "brand", "description")
                 )
                 analog_category = classify_oil_filter_intent(analog_text)
-                if analog_category != UNKNOWN_PART_CATEGORY and analog_category != requested:
+                if (
+                    analog_category != UNKNOWN_PART_CATEGORY
+                    and analog_category != effective_intent
+                ):
                     continue
                 analog["part_category"] = analog_category
-                analog["part_category_intent"] = requested
+                analog["part_category_intent"] = effective_intent
                 analog["part_category_check"] = (
                     "Категория соответствует типу запрошенной детали."
-                    if analog_category == requested
+                    if analog_category == effective_intent
                     else "Категория детали не определена по описанию; требуется проверка."
                 )
                 filtered_analogs.append(analog)
