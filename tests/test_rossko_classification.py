@@ -49,11 +49,12 @@ class RosskoClassificationTests(unittest.TestCase):
         self.assertEqual(cross["classification"], "oem_cross")
         self.assertEqual(
             cross["classification_label"],
-            "OEM-кросс автопроизводителя",
+            "OEM-кросс с подтверждённой связью Toyota",
         )
         self.assertFalse(cross["is_original"])
         self.assertFalse(cross["fitment_verified"])
-        self.assertIn("официальная замена", cross["classification_reason"])
+        self.assertIn("Previous Version(s)", cross["classification_reason"])
+        self.assertIn("не подтверждает применимость", cross["classification_reason"])
 
     def test_toyota_previous_version_relationship_uses_catalog_evidence(self):
         result = self.client._normalize_part(
