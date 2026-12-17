@@ -81,6 +81,20 @@ class OilFilterIntentTests(unittest.TestCase):
         )
         self.assertEqual(unknown, [])
 
+    def test_related_only_candidates_never_become_primary_filter_queries(self):
+        candidates = [
+            {"article": "15620-31060", "name": "Крышка масляного фильтра",
+             "original_name": "CAP ASSY, OIL FILTER"},
+            {"article": "15643-31050", "name": "Сливная пробка масляного фильтра",
+             "original_name": "PLUG, OIL FILTER DRAIN"},
+        ]
+        primary, related, unknown = select_oil_filter_oem_candidates(
+            candidates, "Масляный фильтр двигателя"
+        )
+        self.assertEqual(primary, [])
+        self.assertEqual([row["article"] for row in related],
+                         ["15620-31060", "15643-31050"])
+        self.assertEqual(unknown, [])
     def test_unknown_oil_filter_candidate_is_not_sent_to_rossko(self):
         candidates = [{"article": "X-123", "name": "Узел фильтра"}]
         primary, related, unknown = select_oil_filter_oem_candidates(
