@@ -114,11 +114,30 @@ async function requestJson(url, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(
-      typeof data.detail === "string"
-        ? data.detail
-        : "Ошибка сервера."
-    );
+    const detail = data.detail;
+    let message =
+      typeof detail === "string"
+        ? detail
+        : detail && typeof detail.message === "string"
+          ? detail.message
+          : "Ошибка сервера.";
+
+    if (detail && typeof detail === "object") {
+      const related = Array.isArray(detail.related_catalog_parts)
+        ? detail.related_catalog_parts
+        : [];
+      const unclassified = Array.isArray(detail.unclassified_catalog_parts)
+        ? detail.unclassified_catalog_parts
+        : [];
+      const summaries = [...related, ...unclassified].map((part) =>
+        `${part.article || "—"} — ${part.name || part.original_name || "Название не определено"}`
+      );
+      if (summaries.length) {
+        message += " Каталожные позиции: " + summaries.join("; ");
+      }
+    }
+
+    throw new Error(message);
   }
 
   return data;
