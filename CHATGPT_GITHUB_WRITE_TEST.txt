@@ -1,0 +1,3 @@
+GitHub write test for Remzona.
+Created by ChatGPT with the user's approval.
+This file is temporary and does not affect application code.
