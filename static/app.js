@@ -1,4 +1,5 @@
 let currentMode = "single";
+let currentCatalogContext = null;
 
 const FIELD_HISTORY_STORAGE_KEY = "remzona.fieldHistory.v1";
 const FIELD_HISTORY_LIMIT = 3;
@@ -585,6 +586,7 @@ function renderVehicleConflicts(profile, explicitConflicts) {
 }
 
 async function identifyVehicle() {
+  clearCatalogPanel();
   const value = $("vehicleValue").value.trim();
   const kind = $("vehicleKind").value;
   const out = $("vehicleMessage");
@@ -621,6 +623,10 @@ async function identifyVehicle() {
       out.textContent =
         data.message || "Автомобиль не определён.";
       return;
+    }
+
+    if (kind === "vin" && value.length === 17) {
+      $("catalogPanel").hidden = false;
     }
 
     if (data.make) {
@@ -1300,6 +1306,224 @@ async function loadHistory() {
   }
 }
 
+function clearCatalogPanel() {
+  currentCatalogContext = null;
+  const panel = $("catalogPanel");
+  if (panel) panel.hidden = true;
+  $("catalogFigures").replaceChildren();
+  $("catalogDetail").replaceChildren();
+  $("catalogMessage").textContent = "";
+}
+
+function renderCatalogFigures(figures) {
+  const container = $("catalogFigures");
+  container.replaceChildren();
+
+  if (!Array.isArray(figures) || !figures.length) {
+    appendText(container, "p", "meta", "Для этого VIN схемы не найдены.");
+    return;
+  }
+
+  figures.forEach(figure => {
+    if (!figure || typeof figure !== "object") return;
+
+    const number = String(
+      figure.figureNumber || figure.figureCode || figure.id || ""
+    );
+    if (!number) return;
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "catalog-figure-btn";
+
+    const name = figure.name || figure.originalName || "Схема без названия";
+    const count = Number(figure.partCount);
+    button.textContent = (
+      number + " · " + name +
+      (Number.isFinite(count) && count > 0 ? " · " + count + " поз." : "")
+    );
+
+    button.addEventListener("click", () => {
+      loadCatalogFigure(number, button);
+    });
+
+    container.appendChild(button);
+  });
+}
+
+function renderCatalogFigureDetail(result) {
+  const container = $("catalogDetail");
+  container.replaceChildren();
+
+  const figure = result && result.figure;
+  if (!figure || typeof figure !== "object") {
+    appendText(container, "p", "meta", "Не удалось прочитать состав схемы.");
+    return;
+  }
+
+  appendText(
+    container,
+    "h4",
+    "catalog-detail-title",
+    (figure.figureNumber || result.requested_figure_number || "") +
+      " · " + (figure.name || figure.originalName || "Состав схемы")
+  );
+
+  if (result.figure_number_matches === false) {
+    appendText(
+      container,
+      "p",
+      "catalog-warning",
+      "Внимание: API вернул номер схемы, отличный от выбранного. Проверьте схему перед использованием OEM."
+    );
+  }
+
+  if (figure.description) {
+    appendText(container, "p", "meta", String(figure.description));
+  }
+
+  const parts = Array.isArray(figure.parts) ? figure.parts : [];
+  if (!parts.length) {
+    appendText(container, "p", "meta", "В этой схеме позиции не найдены.");
+    return;
+  }
+
+  parts.forEach(part => {
+    if (!part || typeof part !== "object") return;
+
+    const card = document.createElement("div");
+    card.className = "catalog-part";
+
+    const partName = part.name || part.originalName || "Наименование не указано";
+    appendText(card, "strong", "catalog-part-name", String(partName));
+
+    const article = String(
+      part.partNumberNormalized || part.partNumber || ""
+    ).trim();
+
+    if (article) {
+      appendText(card, "div", "catalog-part-oem", "OEM: " + article);
+    }
+
+    const details = [];
+    if (part.callout) details.push("Выноска: " + part.callout);
+    if (part.quantity) details.push("Количество: " + part.quantity);
+    if (part.applicationPnc) details.push("PNC: " + part.applicationPnc);
+    if (details.length) {
+      appendText(card, "p", "meta", details.join(" · "));
+    }
+
+    const status = String(part.fitmentStatus || "").toLowerCase();
+    const statusText = status === "vin-confirmed"
+      ? "Применимость позиции подтверждена SoloCatalog для этого VIN"
+      : status
+        ? "Статус каталога: " + status
+        : "Каталог не указал статус применимости";
+
+    appendText(
+      card,
+      "p",
+      status === "vin-confirmed" ? "catalog-fitment-confirmed" : "catalog-fitment-unknown",
+      statusText
+    );
+
+    if (article) {
+      const searchButton = document.createElement("button");
+      searchButton.type = "button";
+      searchButton.className = "catalog-oem-search";
+      searchButton.textContent = "Искать этот OEM в ROSSKO";
+      searchButton.addEventListener("click", () => {
+        $("kind").value = "oem";
+        $("query").value = article;
+        setMode("single");
+        runSearch();
+      });
+      card.appendChild(searchButton);
+    }
+
+    container.appendChild(card);
+  });
+}
+
+async function loadCatalogFigures() {
+  const vin = $("vehicleValue").value.trim().toUpperCase();
+  const button = $("catalogBtn");
+  const message = $("catalogMessage");
+
+  if ($("vehicleKind").value !== "vin" || vin.length !== 17) {
+    message.textContent = "Каталог SoloCatalog требует 17-значный VIN. FRAME этим запросом не поддерживается.";
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = "Загружаем каталог…";
+  message.textContent = "Определяем каталог автомобиля и загружаем схемы…";
+  $("catalogFigures").replaceChildren();
+  $("catalogDetail").replaceChildren();
+
+  try {
+    const data = await requestJson("/api/catalog/figures", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ vin })
+    });
+
+    currentCatalogContext = {
+      vin,
+      catalogue_region: data.catalogueRegion,
+      catalogue_group_code: data.catalogueGroupCode
+    };
+
+    renderCatalogFigures(data.figures || []);
+    const vehicle = data.vehicle || {};
+    message.textContent =
+      "Каталог: " + (vehicle.manufacturer || "производитель не указан") +
+      (vehicle.model ? " · " + vehicle.model : "") +
+      " · регион " + data.catalogueRegion +
+      " · группа " + data.catalogueGroupCode +
+      " · схем: " + (data.total ?? 0);
+
+  } catch (error) {
+    message.textContent = error.message || "Не удалось загрузить каталог SoloCatalog.";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Обновить схемы каталога";
+  }
+}
+
+async function loadCatalogFigure(figureNumber, button) {
+  if (!currentCatalogContext) return;
+
+  const message = $("catalogMessage");
+  const buttons = $("catalogFigures").querySelectorAll("button");
+  buttons.forEach(item => { item.disabled = true; });
+
+  if (button) button.textContent = "Загружаем состав схемы…";
+
+  try {
+    const data = await requestJson("/api/catalog/figure", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        vin: currentCatalogContext.vin,
+        catalogue_region: currentCatalogContext.catalogue_region,
+        catalogue_group_code: currentCatalogContext.catalogue_group_code,
+        figure_number: figureNumber
+      })
+    });
+
+    renderCatalogFigureDetail(data);
+    message.textContent =
+      "Состав схемы загружен из SoloCatalog. Статусы применимости показаны отдельно для каждой позиции.";
+
+  } catch (error) {
+    message.textContent = error.message || "Не удалось загрузить состав схемы.";
+  } finally {
+    buttons.forEach(item => { item.disabled = false; });
+    if (button) button.textContent = button.dataset.label || button.textContent;
+  }
+}
+
 function updateBulkCount() {
   const items = $("bulkItems").value
     .split(/\n|,|;/)
@@ -1320,6 +1544,11 @@ function initApp() {
     "input",
     updateBulkCount
   );
+
+  $("catalogBtn").addEventListener("click", loadCatalogFigures);
+
+  $("vehicleKind").addEventListener("change", clearCatalogPanel);
+  $("vehicleValue").addEventListener("input", clearCatalogPanel);
 
   const vehicleInput = $("vehicleValue");
   vehicleInput.addEventListener("focus", () => {
