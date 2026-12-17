@@ -1340,6 +1340,30 @@ function renderResults(data) {
   });
 }
 
+async function openHistorySearch(searchId, row) {
+  if (!searchId || row.dataset.loading === "true") return;
+
+  row.dataset.loading = "true";
+  row.setAttribute("aria-busy", "true");
+
+  try {
+    const data = await requestJson(
+      `/api/history/${encodeURIComponent(searchId)}/results`
+    );
+
+    renderResults({
+      notice: `Восстановлены сохранённые результаты поиска №${searchId}. Новый поиск не выполнялся.`,
+      results: Array.isArray(data.results) ? data.results : []
+    });
+  } catch (error) {
+    showNotice(error.message || "Не удалось восстановить сохранённый поиск.");
+  } finally {
+    row.dataset.loading = "false";
+    row.removeAttribute("aria-busy");
+  }
+}
+
+
 async function loadHistory() {
   const el = $("historyList");
 
@@ -1368,6 +1392,21 @@ async function loadHistory() {
       row.textContent =
         `${date} · ${(item.query_type || "").toUpperCase()} · ` +
         `${item.query || ""} · записей: ${item.result_count ?? 0}`;
+
+      if (item.result_count > 0) {
+        row.setAttribute("role", "button");
+        row.setAttribute("tabindex", "0");
+        row.setAttribute("aria-label", `Открыть сохранённые результаты: ${item.query || "поиск"}`);
+        row.title = "Нажмите, чтобы открыть сохранённые результаты без нового запроса к поставщику";
+        row.style.cursor = "pointer";
+        row.addEventListener("click", () => openHistorySearch(item.id, row));
+        row.addEventListener("keydown", event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            openHistorySearch(item.id, row);
+          }
+        });
+      }
 
       el.appendChild(row);
     });
