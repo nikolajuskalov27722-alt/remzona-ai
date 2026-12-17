@@ -142,8 +142,42 @@ class OilFilterIntentTests(unittest.TestCase):
             rows, "Масляный фильтр двигателя (ДВС), не фильтр АКПП"
         )
         self.assertEqual([row["article"] for row in filtered], ["04152-31090"])
-        self.assertEqual(filtered[0]["part_category"], "unknown")
-        self.assertIn("требуется проверка", filtered[0]["part_category_check"])
+        self.assertEqual(filtered[0]["part_category"], ENGINE_OIL_FILTER)
+        self.assertIn("соответствует", filtered[0]["part_category_check"])
+
+    def test_classifies_live_rossko_oil_filter_names_as_engine_oil_filter(self):
+        names = [
+            "Фильтр масляный (вставка)",
+            "Вставка фильтра масляного",
+            "Фильтр масляный вставка",
+            "Фильтр масляный (картридж)",
+            "Фильтр масляный",
+        ]
+        for name in names:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    classify_oil_filter_intent(name),
+                    ENGINE_OIL_FILTER,
+                )
+
+    def test_marks_main_and_analogs_as_engine_oil_filter_category(self):
+        rows = [{
+            "article": "04152-31090",
+            "name": "Фильтр масляный (вставка)",
+            "analogs": [
+                {"article": "11-2132", "name": "Вставка фильтра масляного"},
+                {"article": "LO-123", "name": "Фильтр масляный (картридж)"},
+                {"article": "SP-1056", "name": "Фильтр масляный (картридж)"},
+            ],
+        }]
+        filtered = filter_oil_filter_results(
+            rows, "Масляный фильтр двигателя (ДВС), не фильтр АКПП"
+        )
+        self.assertEqual(filtered[0]["part_category"], ENGINE_OIL_FILTER)
+        self.assertEqual(
+            [row["part_category"] for row in filtered[0]["analogs"]],
+            [ENGINE_OIL_FILTER, ENGINE_OIL_FILTER, ENGINE_OIL_FILTER],
+        )
 
     def test_keeps_unknown_description_but_marks_for_review(self):
         rows = [{"article": "X-1", "name": "Фильтр"}]
