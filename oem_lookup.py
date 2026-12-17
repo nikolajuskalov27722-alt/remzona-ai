@@ -6,25 +6,23 @@ values are never promoted to OEM numbers.
 """
 import re
 
+# Keys are stored in the same canonical form produced by _key(): lowercase,
+# with punctuation and underscores removed.
 _PART_KEYS = {
     "article",
     "partnumber",
-    "part_number",
     "oem",
     "oemnumber",
-    "oem_number",
     "oemarticle",
-    "oem_article",
     "genuinepartnumber",
-    "genuine_part_number",
 }
 _CONTAINER_KEYS = {
     "data", "result", "results", "parts", "items", "matches",
     "candidates", "partlist", "partslist", "records", "catalogue",
     "catalog", "lookup", "response",
 }
-_STATUS_KEYS = {"fitmentstatus", "fitment_status", "matchstatus", "match_status"}
-_NAME_KEYS = {"name", "description", "partname", "part_name", "label"}
+_STATUS_KEYS = {"fitmentstatus", "matchstatus"}
+_NAME_KEYS = {"name", "description", "partname", "label"}
 
 
 def _key(value):
