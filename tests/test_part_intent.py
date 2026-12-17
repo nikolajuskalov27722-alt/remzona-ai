@@ -7,6 +7,7 @@ from part_intent import (
     filter_oil_filter_results,
     FILTER_ELEMENT,
     RELATED_COMPONENT,
+    TRANSMISSION_FILTER_COMPONENT,
     UNKNOWN_COMPONENT,
     classify_oil_filter_component,
     select_oil_filter_oem_candidates,
@@ -14,6 +15,51 @@ from part_intent import (
 
 
 class OilFilterIntentTests(unittest.TestCase):
+
+    def test_classifies_mesh_oil_strainer_subassembly_as_related(self):
+        self.assertEqual(
+            classify_oil_filter_component(
+                "Сетчатый масляный фильтр в сборе (подсборка)",
+                "OIL STRAINER SUB-ASSY",
+            ),
+            RELATED_COMPONENT,
+        )
+
+    def test_classifies_valve_body_mesh_filter_as_transmission_component(self):
+        self.assertEqual(
+            classify_oil_filter_component(
+                "Сетчатый масляный фильтр гидроблока в сборе",
+                "STRAINER ASSY, VALVE BODY",
+            ),
+            TRANSMISSION_FILTER_COMPONENT,
+        )
+
+    def test_live_solocatalog_mesh_filter_oems_are_never_primary_engine_filters(self):
+        candidates = [
+            {
+                "article": "15104-31120",
+                "name": "Сетчатый масляный фильтр в сборе (подсборка)",
+                "original_name": "OIL STRAINER SUB-ASSY",
+            },
+            {
+                "article": "35330-33050",
+                "name": "Сетчатый масляный фильтр гидроблока в сборе",
+                "original_name": "STRAINER ASSY, VALVE BODY",
+            },
+        ]
+        primary, related, unknown = select_oil_filter_oem_candidates(
+            candidates, "Масляный фильтр двигателя"
+        )
+        self.assertEqual(primary, [])
+        self.assertEqual(
+            [row["article"] for row in related],
+            ["15104-31120", "35330-33050"],
+        )
+        self.assertEqual(
+            [row["catalog_component_role"] for row in related],
+            [RELATED_COMPONENT, TRANSMISSION_FILTER_COMPONENT],
+        )
+        self.assertEqual(unknown, [])
 
     def test_classifies_live_solocatalog_filter_element(self):
         self.assertEqual(
