@@ -38,6 +38,7 @@ def classify_oil_filter_intent(text):
 
 FILTER_ELEMENT = "filter_element"
 RELATED_COMPONENT = "related_component"
+TRANSMISSION_FILTER_COMPONENT = "transmission_filter_component"
 UNKNOWN_COMPONENT = "unknown"
 
 
@@ -45,6 +46,32 @@ def classify_oil_filter_component(name=None, original_name=None):
     """Classify a catalogue row by its role in an oil-filter assembly."""
     value = " ".join(str(item or "") for item in (name, original_name))
     value = value.casefold().replace("ё", "е")
+
+    # Valve-body / transmission strainers are distinct from engine-oil
+    # filter elements, even when the catalogue calls them "oil filters".
+    transmission_filter = re.search(
+        r"гидроблок\w*|\bvalve\s*body\b|"
+        r"\btransmission\b|\bgearbox\b|акпп|коробк\w* передач",
+        value,
+    )
+    if transmission_filter and re.search(
+        r"фильтр\w*|filter|strainer|сетчат\w*",
+        value,
+    ):
+        return TRANSMISSION_FILTER_COMPONENT
+
+    # Mesh strainers and complete/sub-assemblies are not automatically
+    # treated as replaceable filter elements.
+    assembly_or_strainer = re.search(
+        r"сетчат\w*|\bstrainer\b|\bmesh\s+filter\b|"
+        r"\bfilter\s+assy\b|\bfilter\s+assembly\b|"
+        r"фильтр\w*.{0,45}в\s+сборе|"
+        r"в\s+сборе.{0,45}фильтр\w*|"
+        r"подсборк\w*|\bsub[- ]?assy\b",
+        value,
+    )
+    if assembly_or_strainer:
+        return RELATED_COMPONENT
 
     related = re.search(
         r"\b(?:cap|cap assy|cover|plug|drain plug|gasket|o-ring|oring|seal)\b|"
@@ -88,7 +115,7 @@ def select_oil_filter_oem_candidates(candidates, query):
         item["catalog_component_role"] = role
         if role == FILTER_ELEMENT:
             primary.append(item)
-        elif role == RELATED_COMPONENT:
+        elif role in {RELATED_COMPONENT, TRANSMISSION_FILTER_COMPONENT}:
             related.append(item)
         else:
             unclassified.append(item)
