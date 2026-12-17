@@ -1048,9 +1048,9 @@ function getPartClassification(part) {
   if (classification === "oem_cross") {
     return {
       key: "oem-cross",
-      label: "OEM-кросс автопроизводителя",
+      label: label || "OEM-кросс автопроизводителя",
       description:
-        label || source ||
+        source ||
         "Номер автопроизводителя из кросс-списка; официальная замена не подтверждена.",
       className: "classification-unknown"
     };
