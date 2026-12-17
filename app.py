@@ -38,12 +38,19 @@ from rossko import (
 )
 
 from vinroku import decode_vehicle
+from solocatalog import (
+    decode_vin as solocatalog_decode_vin,
+    list_figures as solocatalog_list_figures,
+    get_figure_details as solocatalog_get_figure_details,
+    SoloCatalogError,
+    SoloCatalogNotConfigured,
+)
 
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-APP_VERSION = "0.8.3"
+APP_VERSION = "0.8.4"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
@@ -99,6 +106,17 @@ class BulkRequest(BaseModel):
 class VehicleRequest(BaseModel):
     kind: Literal["vin", "frame"]
     value: str = Field(min_length=5, max_length=120)
+
+
+class CatalogFiguresRequest(BaseModel):
+    vin: str = Field(min_length=17, max_length=17)
+
+
+class CatalogFigureRequest(BaseModel):
+    vin: str = Field(min_length=17, max_length=17)
+    catalogue_region: str = Field(min_length=2, max_length=8)
+    catalogue_group_code: str = Field(min_length=1, max_length=24)
+    figure_number: str = Field(min_length=1, max_length=32)
 
 
 class SelectionRequest(BaseModel):
@@ -1209,6 +1227,66 @@ def submit_feedback(
         "feedback": req.feedback,
         "message": messages[req.feedback],
     }
+
+
+@app.post("/api/catalog/figures")
+def catalog_figures(req: CatalogFiguresRequest):
+    vin = req.vin.strip().upper()
+
+    try:
+        vehicle = solocatalog_decode_vin(vin)
+        catalog = solocatalog_list_figures(
+            vin,
+            vehicle["catalogueRegion"],
+            vehicle["catalogueGroupCode"],
+        )
+
+        return {
+            "status": "ok",
+            "source": "SoloCatalog",
+            "vin": vin,
+            "vehicle": vehicle,
+            "catalogueRegion": vehicle["catalogueRegion"],
+            "catalogueGroupCode": vehicle["catalogueGroupCode"],
+            "total": len(catalog["figures"]),
+            "figures": catalog["figures"],
+            "quota": {
+                "decode": vehicle.get("quota"),
+                "figures": catalog.get("quota"),
+            },
+        }
+
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+    except SoloCatalogNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error))
+    except SoloCatalogError as error:
+        raise HTTPException(status_code=502, detail=str(error))
+
+
+@app.post("/api/catalog/figure")
+def catalog_figure(req: CatalogFigureRequest):
+    try:
+        result = solocatalog_get_figure_details(
+            req.vin,
+            req.catalogue_region,
+            req.catalogue_group_code,
+            req.figure_number,
+        )
+
+        return {
+            "status": "ok",
+            "source": "SoloCatalog",
+            "vin": req.vin.strip().upper(),
+            **result,
+        }
+
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+    except SoloCatalogNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error))
+    except SoloCatalogError as error:
+        raise HTTPException(status_code=502, detail=str(error))
 
 
 @app.post("/api/vehicle/identify")
