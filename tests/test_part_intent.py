@@ -21,6 +21,14 @@ class OilFilterIntentTests(unittest.TestCase):
             TRANSMISSION_OIL_FILTER,
         )
 
+    def test_negated_transmission_phrase_does_not_override_engine(self):
+        self.assertEqual(
+            classify_oil_filter_intent(
+                "Масляный фильтр двигателя (ДВС), не фильтр АКПП"
+            ),
+            ENGINE_OIL_FILTER,
+        )
+
     def test_removes_transmission_item_from_engine_request(self):
         rows = [
             {"article": "04152-31090", "name": "Фильтр масляный (вставка)"},
