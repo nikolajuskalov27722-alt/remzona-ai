@@ -45,7 +45,7 @@ from part_intent import filter_oil_filter_results, select_oil_filter_oem_candida
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-APP_VERSION = "0.8.9"
+APP_VERSION = "0.8.10"
 
 app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
