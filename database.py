@@ -1,4 +1,3 @@
-
 import json
 import sqlite3
 import re
@@ -160,7 +159,7 @@ def init_db():
             ON part_feedback(article)
         """)
 
-        # НОВОЕ: обучающие примеры совместимости.
+        # Обучающие примеры совместимости.
         # Каждая подтверждённая оценка хранится отдельной записью.
         db.execute("""
             CREATE TABLE IF NOT EXISTS compatibility_knowledge (
@@ -423,9 +422,19 @@ def save_selected_part(search_result_id, part):
 
 
 def _find_part_in_result(result, article=None, brand=None):
-    """Находит основную деталь или аналог внутри результата."""
+    """Находит ровно одну деталь по артикулу и производителю."""
+    target_article = normalize_article(article)
+    target_brand = normalize_value(brand)
+
+    if not target_article:
+        raise ValueError(
+            "Для отзыва необходимо указать артикул детали."
+        )
+
     if not isinstance(result, dict):
-        return {}
+        raise ValueError(
+            "Сохранённый результат не содержит данных детали."
+        )
 
     candidates = [result]
 
@@ -436,28 +445,35 @@ def _find_part_in_result(result, article=None, brand=None):
             if isinstance(item, dict)
         )
 
-    target_article = normalize_article(article)
-    target_brand = normalize_value(brand)
+    matches = []
 
-    if target_article:
-        for item in candidates:
-            item_article = normalize_article(item.get("article"))
+    for item in candidates:
+        item_article = normalize_article(
+            item.get("article") or item.get("sku")
+        )
+
+        if item_article != target_article:
+            continue
+
+        if target_brand:
             item_brand = normalize_value(item.get("brand"))
-
-            if item_article != target_article:
+            if item_brand != target_brand:
                 continue
 
-            if target_brand and item_brand != target_brand:
-                continue
+        matches.append(item)
 
-            return item
+    if not matches:
+        raise ValueError(
+            "Деталь с указанным артикулом и производителем "
+            "не найдена."
+        )
 
-    if target_brand:
-        for item in candidates:
-            if normalize_value(item.get("brand")) == target_brand:
-                return item
+    if len(matches) > 1:
+        raise ValueError(
+            "Найдено несколько деталей. Уточните производителя."
+        )
 
-    return candidates[0] if candidates else {}
+    return matches[0]
 
 
 def save_feedback(
@@ -468,17 +484,16 @@ def save_feedback(
     note=None,
 ):
     """
-    Сохраняет оценку пользователя.
-
-    fits         — подошло;
-    does_not_fit — не подошло;
-    not_checked  — ещё не проверено.
-
-    Подтверждённые оценки дополнительно попадают
-    в базу обучающих примеров.
+    Сохраняет отзыв только после точного определения детали.
+    Подтверждённые оценки дополнительно попадают в базу обучения.
     """
     if feedback not in FEEDBACK_VALUES:
         raise ValueError("Недопустимый статус совместимости.")
+
+    if not normalize_article(article):
+        raise ValueError(
+            "Для отзыва необходимо указать артикул детали."
+        )
 
     with connect() as db:
         result_row = db.execute(
@@ -498,7 +513,7 @@ def save_feedback(
         try:
             result_data = json.loads(result_row["result_json"])
         except (TypeError, json.JSONDecodeError):
-            result_data = {}
+            result_data = None
 
         part = _find_part_in_result(
             result_data,
@@ -507,11 +522,23 @@ def save_feedback(
         )
 
         actual_article = (
-            article
-            or part.get("article")
+            part.get("article")
             or part.get("sku")
         )
-        actual_brand = brand or part.get("brand")
+        actual_brand = part.get("brand")
+
+        if not actual_article:
+            raise ValueError(
+                "У найденной детали отсутствует артикул."
+            )
+
+        normalized = normalize_article(actual_article)
+
+        if not normalized:
+            raise ValueError(
+                "Не удалось нормализовать артикул детали."
+            )
+
         part_name = (
             part.get("name")
             or part.get("title")
@@ -520,18 +547,21 @@ def save_feedback(
 
         created_at = now_utc()
 
-        # Сохраняем обратную связь без потери старой логики.
         cursor = db.execute(
             """
             INSERT INTO part_feedback (
-                search_result_id, article, brand,
-                feedback, note, created_at
+                search_result_id,
+                article,
+                brand,
+                feedback,
+                note,
+                created_at
             )
             VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 int(search_result_id),
-                actual_article,
+                str(actual_article),
                 actual_brand,
                 feedback,
                 note,
@@ -541,11 +571,7 @@ def save_feedback(
 
         feedback_id = cursor.lastrowid
 
-        # В обучающую базу идут только реальные оценки.
-        # "Не проверено" не считается доказательством.
-        normalized = normalize_article(actual_article)
-
-        if feedback in ("fits", "does_not_fit") and normalized:
+        if feedback in ("fits", "does_not_fit"):
             db.execute(
                 """
                 INSERT INTO compatibility_knowledge (
