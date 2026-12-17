@@ -387,6 +387,31 @@ def get_search_result(result_id):
     return item
 
 
+def get_search_results_for_search(search_id):
+    """Возвращает все сохранённые позиции одного поискового запроса."""
+    with connect() as db:
+        rows = db.execute(
+            """
+            SELECT *
+            FROM search_results
+            WHERE search_id = ?
+            ORDER BY id ASC
+            """,
+            (int(search_id),),
+        ).fetchall()
+
+    output = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["result"] = json.loads(item.pop("result_json"))
+        except (TypeError, json.JSONDecodeError):
+            item["result"] = None
+        output.append(item)
+
+    return output
+
+
 def save_selected_part(search_result_id, part):
     """Сохраняет выбранную пользователем деталь."""
     if not isinstance(part, dict):
