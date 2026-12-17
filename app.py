@@ -239,10 +239,19 @@ def search_name_for_vehicle(query, vehicle_ref, make=None, model=None, year=None
             seen[key] = item
             results.append(item)
 
-    if supplier_failures == len(primary_candidates) and not results:
+    if not results:
+        message = (
+            "ROSSKO не смог обработать OEM-кандидат фильтрующего элемента."
+            if supplier_failures
+            else "ROSSKO не вернул предложений для найденного фильтрующего элемента."
+        )
         raise HTTPException(
             status_code=502,
-            detail="ROSSKO не смог обработать ни один OEM, полученный от SoloCatalog.",
+            detail={
+                "message": message,
+                "related_catalog_parts": related_catalog_parts,
+                "unclassified_catalog_parts": unclassified_catalog_parts,
+            },
         )
 
     results = apply_part_intent(results, query)
