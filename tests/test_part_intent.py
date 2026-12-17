@@ -5,10 +5,100 @@ from part_intent import (
     TRANSMISSION_OIL_FILTER,
     classify_oil_filter_intent,
     filter_oil_filter_results,
+    FILTER_ELEMENT,
+    RELATED_COMPONENT,
+    UNKNOWN_COMPONENT,
+    classify_oil_filter_component,
+    select_oil_filter_oem_candidates,
 )
 
 
 class OilFilterIntentTests(unittest.TestCase):
+
+    def test_classifies_live_solocatalog_filter_element(self):
+        self.assertEqual(
+            classify_oil_filter_component(
+                "Комплект элемента масляного фильтра",
+                "ELEMENT KIT, OIL FILTER",
+            ),
+            FILTER_ELEMENT,
+        )
+
+    def test_classifies_live_solocatalog_filter_cap_as_related(self):
+        self.assertEqual(
+            classify_oil_filter_component(
+                "Крышка масляного фильтра в сборе",
+                "CAP ASSY, OIL FILTER",
+            ),
+            RELATED_COMPONENT,
+        )
+
+    def test_classifies_live_solocatalog_drain_plug_as_related(self):
+        self.assertEqual(
+            classify_oil_filter_component(
+                "Сливная пробка масляного фильтра",
+                "PLUG, OIL FILTER DRAIN",
+            ),
+            RELATED_COMPONENT,
+        )
+
+    def test_keeps_oil_filter_gasket_and_o_ring_as_related_components(self):
+        self.assertEqual(
+            classify_oil_filter_component("Прокладка масляного фильтра", "GASKET, OIL FILTER"),
+            RELATED_COMPONENT,
+        )
+        self.assertEqual(
+            classify_oil_filter_component("Кольцо уплотнительное", "O-RING"),
+            RELATED_COMPONENT,
+        )
+
+    def test_unknown_catalog_name_is_not_promoted_to_filter_element(self):
+        self.assertEqual(
+            classify_oil_filter_component("Узел масляного фильтра", "OIL FILTER ASSY"),
+            UNKNOWN_COMPONENT,
+        )
+
+    def test_only_filter_element_is_selected_for_rossko_engine_filter_search(self):
+        candidates = [
+            {"article": "04152-31090", "name": "Комплект элемента масляного фильтра",
+             "original_name": "ELEMENT KIT, OIL FILTER"},
+            {"article": "15620-31060", "name": "Крышка масляного фильтра в сборе",
+             "original_name": "CAP ASSY, OIL FILTER"},
+            {"article": "15643-31050", "name": "Сливная пробка масляного фильтра",
+             "original_name": "PLUG, OIL FILTER DRAIN"},
+            {"article": "90301-79006", "name": "Кольцо уплотнительное",
+             "original_name": "O-RING"},
+            {"article": "96723-35028", "name": "Прокладка крышки фильтра",
+             "original_name": "GASKET"},
+        ]
+        primary, related, unknown = select_oil_filter_oem_candidates(
+            candidates, "Масляный фильтр двигателя (ДВС), не фильтр АКПП"
+        )
+        self.assertEqual([row["article"] for row in primary], ["04152-31090"])
+        self.assertEqual(
+            [row["article"] for row in related],
+            ["15620-31060", "15643-31050", "90301-79006", "96723-35028"],
+        )
+        self.assertEqual(unknown, [])
+
+    def test_unknown_oil_filter_candidate_is_not_sent_to_rossko(self):
+        candidates = [{"article": "X-123", "name": "Узел фильтра"}]
+        primary, related, unknown = select_oil_filter_oem_candidates(
+            candidates, "Масляный фильтр двигателя"
+        )
+        self.assertEqual(primary, [])
+        self.assertEqual(related, [])
+        self.assertEqual([row["article"] for row in unknown], ["X-123"])
+
+    def test_non_engine_filter_query_keeps_existing_candidate_flow(self):
+        candidates = [{"article": "35330-33050", "name": "Фильтр АКПП"}]
+        primary, related, unknown = select_oil_filter_oem_candidates(
+            candidates, "Фильтр масляный АКПП Toyota"
+        )
+        self.assertEqual(primary, candidates)
+        self.assertEqual(related, [])
+        self.assertEqual(unknown, [])
+
     def test_detects_engine_oil_filter_request(self):
         self.assertEqual(
             classify_oil_filter_intent("Масляный фильтр двигателя (ДВС), не фильтр АКПП"),
