@@ -24,7 +24,8 @@ def classify_oil_filter_intent(text):
     ))
     engine = bool(re.search(
         r"двс|двигател\w*|моторн\w*|engine|"
-        r"engine oil|масл\w* фильтр",
+        r"engine oil|oil filter|filter\s*,?\s*oil|"
+        r"масл\w* фильтр|фильтр\w*\s+масл\w*",
         value,
     ))
     if transmission:
