@@ -38,7 +38,8 @@ class OilFilterIntentTests(unittest.TestCase):
             rows, "Масляный фильтр двигателя (ДВС), не фильтр АКПП"
         )
         self.assertEqual([row["article"] for row in filtered], ["04152-31090"])
-        self.assertEqual(filtered[0]["part_category"], ENGINE_OIL_FILTER)
+        self.assertEqual(filtered[0]["part_category"], "unknown")
+        self.assertIn("требуется проверка", filtered[0]["part_category_check"])
 
     def test_keeps_unknown_description_but_marks_for_review(self):
         rows = [{"article": "X-1", "name": "Фильтр"}]
