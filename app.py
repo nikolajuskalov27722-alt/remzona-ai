@@ -3,13 +3,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Literal
 import re
 import os
-import json
-import hmac
-import urllib.request
-import urllib.error
-import urllib.parse
 
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
