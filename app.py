@@ -33,6 +33,12 @@ from rossko import (
 )
 
 from vinroku import decode_vehicle
+from solocatalog import (
+    SoloCatalogClient,
+    SoloCatalogNotConfigured,
+    SoloCatalogAPIError,
+)
+from oem_lookup import extract_oem_candidates
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -118,6 +124,93 @@ def get_rossko_client():
         return RosskoClient.from_env()
     except RosskoNotConfigured:
         return None
+
+def get_solocatalog_client():
+    try:
+        return SoloCatalogClient.from_env()
+    except SoloCatalogNotConfigured:
+        return None
+
+
+def search_name_for_vehicle(query, vehicle_ref, make=None, model=None, year=None):
+    """
+    Resolve a part name to VIN/frame-scoped OEM numbers, then query ROSSKO.
+    SoloCatalog output is treated as candidate catalogue data unless it
+    explicitly supplies a VIN-confirmed fitment status.
+    """
+    solo = get_solocatalog_client()
+    rossko = get_rossko_client()
+
+    if solo is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Не настроен SOLOCATALOG_API_KEY для автоматического определения OEM по VIN/FRAME.",
+        )
+    if rossko is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Не настроены ключи ROSSKO для поиска цен и наличия.",
+        )
+
+    try:
+        lookup = solo.search_parts(vehicle_ref, query, lang="ru")
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+    except SoloCatalogAPIError as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Ошибка SoloCatalog: {error}",
+        )
+
+    candidates = extract_oem_candidates(lookup.get("data"))
+    if not candidates:
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "SoloCatalog ответил, но в структуре ответа не найдены "
+                "распознаваемые OEM-артикулы. Автоматический поиск остановлен, "
+                "чтобы не отправлять в ROSSKO неподтверждённые номера."
+            ),
+        )
+
+    results = []
+    seen = set()
+    for candidate in candidates:
+        oem = candidate["article"]
+        try:
+            found = rossko.search(oem, query_type="oem")
+        except (ValueError, RosskoAPIError) as error:
+            continue
+
+        for original in found:
+            if not isinstance(original, dict):
+                continue
+            item = dict(original)
+            key = (
+                str(item.get("brand") or "").strip().casefold(),
+                str(item.get("article") or "").strip().casefold(),
+            )
+            if not key[1] or key in seen:
+                continue
+            seen.add(key)
+            item["searched_for"] = query
+            item["oem_reference"] = oem
+            item["oem_lookup_source"] = "SoloCatalog"
+            item["oem_lookup_fitment_status"] = candidate.get("fitment_status")
+            item["oem_lookup_name"] = candidate.get("name")
+            item["oem_lookup_vehicle_ref"] = vehicle_ref
+            item["fitment_verified"] = (
+                candidate.get("fitment_status") == "vin-confirmed"
+            )
+            if item["fitment_verified"]:
+                item["fitment"] = "VIN-подтверждение из каталога SoloCatalog"
+            else:
+                item["fitment"] = "OEM найден в каталоге; применимость требует проверки"
+            results.append(item)
+
+    results = apply_part_intent(results, query)
+    results = attach_vehicle_context(results, make, model, year)
+    return results, "solocatalog+rossko"
 
 
 def parse_sort_number(value):
@@ -580,7 +673,13 @@ def search_single_item(
     make=None,
     model=None,
     year=None,
+    vehicle_ref=None,
 ):
+    if query_type == "name" and vehicle_ref:
+        return search_name_for_vehicle(
+            query, vehicle_ref, make, model, year
+        )
+
     client = get_rossko_client()
 
     if client is None:
@@ -774,6 +873,7 @@ def search(req: SearchRequest):
             req.make,
             req.model,
             req.year,
+            req.vehicle_ref,
         )
     else:
         results = demo_search(
@@ -818,9 +918,14 @@ def search(req: SearchRequest):
         supplier=mode.upper(),
     )
 
-    if mode == "rossko":
+    if mode in ("rossko", "solocatalog+rossko"):
         notice = (
-            "Результаты получены от ROSSKO. "
+            (
+                "OEM определены по VIN/FRAME через SoloCatalog, "
+                "предложения получены от ROSSKO. "
+                if mode == "solocatalog+rossko"
+                else "Результаты получены от ROSSKO. "
+            )
             "Фильтрация стороны и типа детали выполняется "
             "по доступным описаниям. "
             "Обучающие сведения не заменяют проверку "
@@ -868,6 +973,16 @@ def bulk_search(req: BulkRequest):
     results = []
     successful_queries = 0
 
+    if req.query_type == "name" and req.vehicle_ref:
+        if client is None or get_solocatalog_client() is None:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Для поиска по названию с VIN/FRAME нужны "
+                    "SOLOCATALOG_API_KEY и ключи ROSSKO."
+                ),
+            )
+
     if client is None:
         results = demo_bulk_search(
             items,
@@ -883,22 +998,31 @@ def bulk_search(req: BulkRequest):
     else:
         for item in items:
             try:
-                item_results = client.search(
-                    item,
-                    query_type=req.query_type,
-                )
+                if req.query_type == "name" and req.vehicle_ref:
+                    item_results, _ = search_name_for_vehicle(
+                        item,
+                        req.vehicle_ref,
+                        req.make,
+                        req.model,
+                        req.year,
+                    )
+                else:
+                    item_results = client.search(
+                        item,
+                        query_type=req.query_type,
+                    )
 
-                item_results = apply_part_intent(
-                    item_results,
-                    item,
-                )
+                    item_results = apply_part_intent(
+                        item_results,
+                        item,
+                    )
 
-                item_results = attach_vehicle_context(
-                    item_results,
-                    req.make,
-                    req.model,
-                    req.year,
-                )
+                    item_results = attach_vehicle_context(
+                        item_results,
+                        req.make,
+                        req.model,
+                        req.year,
+                    )
 
                 if item_results:
                     successful_queries += 1
@@ -967,7 +1091,11 @@ def bulk_search(req: BulkRequest):
                     "searched_for": item,
                 })
 
-        mode = "rossko"
+        mode = (
+            "solocatalog+rossko"
+            if req.query_type == "name" and req.vehicle_ref
+            else "rossko"
+        )
 
     results = apply_preferences(
         results,
@@ -1015,10 +1143,15 @@ def bulk_search(req: BulkRequest):
     results = persisted_results
 
     notice = (
-        "Пакетный поиск выполнен через ROSSKO. "
+        (
+            "OEM определены по VIN/FRAME через SoloCatalog; "
+            "цены и наличие получены от ROSSKO. "
+            if mode == "solocatalog+rossko"
+            else "Пакетный поиск выполнен через ROSSKO. "
+        )
         "Фильтрация выполняется по доступным описаниям. "
         "Обучающие сведения не заменяют проверку совместимости."
-        if mode == "rossko"
+        if mode in ("rossko", "solocatalog+rossko")
         else
         "Демонстрационный режим: "
         "реальные каталоги поставщиков не использованы."
