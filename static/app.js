@@ -1,6 +1,107 @@
 let currentMode = "single";
 
+const FIELD_HISTORY_STORAGE_KEY = "remzona.fieldHistory.v1";
+const FIELD_HISTORY_LIMIT = 3;
+
 const $ = (id) => document.getElementById(id);
+
+function readFieldHistory() {
+  try {
+    const stored = localStorage.getItem(FIELD_HISTORY_STORAGE_KEY);
+    const parsed = stored ? JSON.parse(stored) : {};
+
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function getFieldHistory(type) {
+  const history = readFieldHistory();
+  const values = Array.isArray(history[type]) ? history[type] : [];
+
+  return values
+    .filter(value => typeof value === "string" && value.trim())
+    .slice(0, FIELD_HISTORY_LIMIT);
+}
+
+function saveFieldHistory(type, rawValue) {
+  const value = String(rawValue || "").trim();
+
+  if (!value || !["vehicle", "oem", "name"].includes(type)) {
+    return;
+  }
+
+  const history = readFieldHistory();
+  const normalized = value.toLocaleLowerCase();
+  const previous = Array.isArray(history[type]) ? history[type] : [];
+
+  history[type] = [
+    value,
+    ...previous.filter(item =>
+      typeof item === "string" &&
+      item.trim().toLocaleLowerCase() !== normalized
+    )
+  ].slice(0, FIELD_HISTORY_LIMIT);
+
+  try {
+    localStorage.setItem(
+      FIELD_HISTORY_STORAGE_KEY,
+      JSON.stringify(history)
+    );
+  } catch {
+    // Если хранилище браузера недоступно, поиск всё равно продолжается.
+  }
+}
+
+function hideFieldHistory() {
+  ["vehicleHistory", "queryHistory"].forEach(id => {
+    const container = $(id);
+    if (container) container.hidden = true;
+  });
+}
+
+function renderFieldHistory(type, containerId, inputId) {
+  const container = $(containerId);
+  const input = $(inputId);
+
+  if (!container || !input) return;
+
+  container.replaceChildren();
+
+  const values = getFieldHistory(type);
+
+  if (!values.length) {
+    container.hidden = true;
+    return;
+  }
+
+  values.forEach(value => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "field-history-option";
+    button.textContent = value;
+    button.addEventListener("click", () => {
+      input.value = value;
+      container.hidden = true;
+    });
+
+    container.appendChild(button);
+  });
+
+  container.hidden = false;
+}
+
+function saveAndRefreshFieldHistory(type, value, containerId, inputId) {
+  saveFieldHistory(type, value);
+
+  const container = $(containerId);
+  if (container && !container.hidden) {
+    renderFieldHistory(type, containerId, inputId);
+  }
+}
 
 async function requestJson(url, options = {}) {
   const response = await fetch(url, options);
@@ -515,6 +616,13 @@ async function identifyVehicle() {
       return;
     }
 
+    saveAndRefreshFieldHistory(
+      "vehicle",
+      value,
+      "vehicleHistory",
+      "vehicleValue"
+    );
+
     if (data.make) {
       const makeSelect = $("make");
       const normalizedMake = data.make.trim().toLowerCase();
@@ -615,6 +723,12 @@ async function runSearch() {
     });
 
     renderResults(data);
+    saveAndRefreshFieldHistory(
+      query_type,
+      query,
+      "queryHistory",
+      "query"
+    );
     await loadHistory();
 
   } catch (error) {
@@ -1205,6 +1319,34 @@ function initApp() {
     "input",
     updateBulkCount
   );
+
+  const vehicleInput = $("vehicleValue");
+  vehicleInput.addEventListener("focus", () => {
+    renderFieldHistory("vehicle", "vehicleHistory", "vehicleValue");
+  });
+  vehicleInput.addEventListener("click", () => {
+    renderFieldHistory("vehicle", "vehicleHistory", "vehicleValue");
+  });
+
+  const queryInput = $("query");
+  const showQueryHistory = () => {
+    renderFieldHistory($("kind").value, "queryHistory", "query");
+  };
+  queryInput.addEventListener("focus", showQueryHistory);
+  queryInput.addEventListener("click", showQueryHistory);
+
+  $("kind").addEventListener("change", hideFieldHistory);
+
+  document.addEventListener("click", event => {
+    if (
+      !event.target.closest("#vehicleHistory") &&
+      !event.target.closest("#vehicleValue") &&
+      !event.target.closest("#queryHistory") &&
+      !event.target.closest("#query")
+    ) {
+      hideFieldHistory();
+    }
+  });
 
   updateBulkCount();
   loadHistory();
