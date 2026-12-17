@@ -598,6 +598,10 @@ async function identifyVehicle() {
     return;
   }
 
+  if (kind === "vin" && value.length === 17) {
+    $("catalogPanel").hidden = false;
+  }
+
   saveAndRefreshFieldHistory(
     "vehicle",
     value,
@@ -623,10 +627,6 @@ async function identifyVehicle() {
       out.textContent =
         data.message || "Автомобиль не определён.";
       return;
-    }
-
-    if (kind === "vin" && value.length === 17) {
-      $("catalogPanel").hidden = false;
     }
 
     if (data.make) {
@@ -1342,6 +1342,7 @@ function renderCatalogFigures(figures) {
       number + " · " + name +
       (Number.isFinite(count) && count > 0 ? " · " + count + " поз." : "")
     );
+    button.dataset.label = button.textContent;
 
     button.addEventListener("click", () => {
       loadCatalogFigure(number, button);
