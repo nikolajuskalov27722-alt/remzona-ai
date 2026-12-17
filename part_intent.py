@@ -64,7 +64,6 @@ def classify_oil_filter_component(name=None, original_name=None):
     # treated as replaceable filter elements.
     assembly_or_strainer = re.search(
         r"сетчат\w*|\bstrainer\b|\bmesh\s+filter\b|"
-        r"\bfilter\s+assy\b|\bfilter\s+assembly\b|"
         r"фильтр\w*.{0,45}в\s+сборе|"
         r"в\s+сборе.{0,45}фильтр\w*|"
         r"подсборк\w*|\bsub[- ]?assy\b",
