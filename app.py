@@ -49,6 +49,9 @@ app = FastAPI(
     title="Ремзона — ИИ-подборщик запчастей",
     version=APP_VERSION,
 )
+from diagnostics import router as diagnostics_router
+
+app.include_router(diagnostics_router)
 
 app.mount(
     "/static",
