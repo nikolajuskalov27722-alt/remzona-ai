@@ -112,6 +112,33 @@ class RosskoClassificationTests(unittest.TestCase):
         self.assertEqual(result["classification"], "analog")
         self.assertNotIn("oem_relationship_status", result)
 
+    def test_previous_version_evidence_does_not_reclassify_known_aftermarket_brands(self):
+        brands = (
+            "NGN",
+            "MECAFILTER",
+            "LYNXauto",
+            "SUFIX",
+            "Micro",
+            "Azumi",
+            "GoodWill",
+            "Brave",
+            "Luzar",
+            "Mann",
+        )
+        for brand in brands:
+            with self.subTest(brand=brand):
+                result = self.client._normalize_analog(
+                    {
+                        "partnumber": "04152-YZZA1",
+                        "brand": brand,
+                        "name": "Фильтр масляный (вставка)",
+                    },
+                    oem_reference="04152-31090",
+                )
+                self.assertEqual(result["classification"], "analog")
+                self.assertFalse(result["fitment_verified"])
+                self.assertNotIn("oem_relationship_status", result)
+
     def test_aftermarket_cross_remains_analog(self):
         result = self.client._normalize_part(
             {
