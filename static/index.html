@@ -41,6 +41,7 @@
 
     <label for="vehicleValue">VIN или номер FRAME</label>
     <input id="vehicleValue" placeholder="Введите VIN / FRAME" autocomplete="off">
+    <div id="vehicleHistory" class="field-history" hidden></div>
 
     <button class="secondary" id="identifyBtn" type="button" onclick="identifyVehicle()">
       Проверить автомобиль
@@ -142,6 +143,7 @@
 
       <label for="query">Введите артикул или название детали</label>
       <input id="query" type="text" placeholder="Например, масляный фильтр" autocomplete="off">
+      <div id="queryHistory" class="field-history" hidden></div>
 
       <button id="searchBtn" type="button" onclick="runSearch()">Найти запчасть</button>
     </div>
