@@ -16,6 +16,7 @@ from database import (
     recent_searches,
     save_search_result,
     get_search_result,
+    get_search_results_for_search,
     save_selected_part,
     save_feedback,
     get_part_knowledge,
@@ -1938,6 +1939,31 @@ def feedback_status():
 def history():
     return {
         "items": recent_searches(),
+    }
+
+
+@app.get("/api/history/{search_id}/results")
+def history_search_results(search_id: int):
+    saved_results = get_search_results_for_search(search_id)
+    if not saved_results:
+        raise HTTPException(
+            status_code=404,
+            detail="Сохранённые результаты этого поиска не найдены.",
+        )
+
+    results = []
+    for saved in saved_results:
+        result = saved.get("result")
+        if not isinstance(result, dict):
+            continue
+        item = dict(result)
+        item["result_id"] = saved["id"]
+        results.append(item)
+
+    return {
+        "status": "ok",
+        "search_id": search_id,
+        "results": results,
     }
 
 
